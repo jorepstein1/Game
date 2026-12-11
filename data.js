@@ -153,7 +153,7 @@ const BUILDINGS = {
     adj: { terrain: { hill: 0.5 } }, desc: 'Cuts stone. Wants hills nearby.' },
   // water: the giver's boost to its neighbours is 1 + this times as big while it touches water (adjacency, sim.js).
   sawmill: { name: 'Sawmill', icon: '🪚', hall: 2, cost: { gold: 2e4, stone: 8e3 }, work: 2, growth: 3, upgradeGrowth: 4, water: SAWMILL_WATER,
-    desc: 'Makes nothing itself: every Lumber Camp beside it works faster, more so by water.' },
+    desc: 'Makes nothing itself: every Lumber Camp beside it cuts 50% more wood, 75% by water.' },
   market: { name: 'Market', icon: '🏪', hall: 2, cost: { gold: 6e4, wood: 3e4 }, work: 3, growth: 2, upgradeGrowth: 5, out: { gold: 2.5 },
     adj: { building: { cottage: 0.2, guild: 1 } }, desc: 'Turns spare food into gold. Likes Cottages beside it.' },
   mill: { name: 'Mill', icon: '🎡', hall: 2, cost: { gold: 6e4, wood: 9e4 }, work: 2, linear: true, growth: 3, upgradeGrowth: 4, out: { food: 3 },
