@@ -3,7 +3,7 @@
    No DOM and no timers, so it runs in Node as well as the browser (load data.js first).
    Actions return { ok, msg, icon } (icon names a sprite for the message) and leave it to the caller to show anything. */
 
-const SAVE_VERSION = 8;
+const SAVE_VERSION = 9;
 const TERRAIN_GEN = 3; // run.gen: which generator made the map (3 = genTerrain with the Frontier ring; 2 = the same inner map without it; 1 or missing = genTerrainLegacy)
 const HALL_KEY = MAP_MID + ',' + MAP_MID;
 
@@ -16,6 +16,7 @@ let state, calc;
 // ───────────────────────── State ─────────────────────────
 function newMeta(now) {
   return { crowns: 0, bonusCrowns: 0 /* how many of the Crowns came from Monuments */, decree: DECREES[0].id /* the decree being pursued */, decreesDone: {} /* ids already claimed */,
+    feedFirst: 'trades' /* who eats the spare food first: 'trades' or 'camps' (see compute) */,
     stats: { clicks: 0, totalGold: 0, prestiges: 0, built: 0, upgrades: 0, started: now || 0 } };
 }
 // A kingdom founded with Crowns held gets a small head start in resources (none for a first kingdom).
@@ -383,7 +384,7 @@ const upkeep = pop => pop * foodPerPop(pop);
 // The snapshot the town would have with one more level of a kind (used to preview what an upgrade does).
 function afterKindUpgrade(id, opts) { const lv = state.run.levels, keep = lv[id]; lv[id] = kindLevel(id) + 1; const c = compute(opts); lv[id] = keep; return c; }
 // Base food income if the town held `pop` villagers (used to preview what more housing would do).
-function foodRateAt(pop) { const keep = state.run.pop; state.run.pop = pop; const c = compute(); state.run.pop = keep; return c.base.food + c.foodUsed; } // what the farms leave after upkeep, before the trades eat any
+function foodRateAt(pop) { const keep = state.run.pop; state.run.pop = pop; const c = compute(); state.run.pop = keep; return c.base.food + c.foodUsed + c.campUsed; } // what the farms leave after upkeep, before the trades and camps eat any
 // Largest population between lo and hi whose upkeep still fits in `budget` food per second.
 function sustainablePop(lo, hi, budget) {
   if (upkeep(hi) <= budget) return hi;
@@ -410,7 +411,11 @@ const canPrestige = () => hallLevel() >= PRESTIGE_HALL && pendingCrowns() >= CRO
 //   run    = min(1, SMITH_SHARE × iron made / iron wanted)
 //   Market gold = full rate × fed       Blacksmith gold = full rate × fed × run
 // A Guildhall eats like the others but makes no gold: its boost to its neighbours does not depend on supply.
-// The trades take only spare income, never the store, so the store never falls because of them.
+// Woodcutters (see data.js, WOOD_FOOD): Lumber Camps eat spare food as well, with a need set the same way. Whoever
+// state.meta.feedFirst names ('trades' or 'camps') takes what it needs first and the other group gets what is left:
+//   camp supply = min(1, food the camps get / food all camps need)     camp wood = usual wood × (1 + WOOD_FED × camp supply)
+// so an unfed camp makes exactly its usual wood, and nothing reaches below the trades' floor.
+// The trades and camps take only spare income, never the store, so the store never falls because of them.
 // opts.staff: staffing to use instead of the town's own (a preview that assumes housing keeps up).
 function compute(opts) {
   opts = opts || {};
@@ -430,7 +435,7 @@ function compute(opts) {
   const mult = (1 + HALL_BONUS * (hallLevel() - 1)) * crownMult(state.meta.crowns) * (1 + glob * staff) * repBonus('prod');
   const foodMult = repBonus('food');
   const base = { gold: 0, food: HALL_FORAGE * hallLevel(), wood: 0, stone: 0, iron: 0 }; // the hall's own folk forage
-  const rates = Object.assign({}, base), trades = [];
+  const rates = Object.assign({}, base), trades = [], camps = [];
   for (const k in tiles) {
     const t = run.tiles[k], def = BUILDINGS[t.id], trade = TRADES[t.id];
     if (trade) { // settled below, once the town's spare food and iron are known
@@ -449,6 +454,9 @@ function compute(opts) {
     const m = tiles[k].levelMult * (1 + tiles[k].adj) * researchMult(t.id) * mult * (def.work ? staff : 1) * (def.out.food ? foodMult : 1);
     const live = tiles[k].mult = m * (def.work && run.starving && !def.out.food ? STARVE_PENALTY : 1);
     for (const r in def.out) { base[r] += def.out[r] * m; rates[r] += def.out[r] * live; tiles[k].out[r] = def.out[r] * m; }
+    if (t.id === 'lumber') { // fed below, once the spare food is known; its need ignores adjacency and research, as a trade's does
+      tiles[k].need = WOOD_FOOD * def.out.wood * Math.pow(TRADE_NEED_GROWTH, kindLevel(t.id) - 1) * mult * (def.work ? staff : 1);
+      camps.push({ k, m, live, food: tiles[k].need }); }
   }
   const eaten = upkeep(run.pop), foodMade = base.food, ironMade = base.iron;
   // Food: the trades share what is left after upkeep, so they never starve the town or touch the store.
@@ -459,8 +467,16 @@ function compute(opts) {
   const smithRun = ironWanted > 0 ? Math.min(1, SMITH_SHARE * Math.max(0, ironMade) / ironWanted) : 0;
   for (const o of trades) { if (o.id === 'smith') { o.food *= smithRun; tiles[o.k].need = o.food; } foodWanted += o.food; }
   // Taken as a min, not as wanted × ratio, so that trades eating all the spare food leave the income at exactly 0.
-  const net = foodMade - eaten, surplus = Math.max(0, net), foodUsed = Math.min(surplus, foodWanted);
+  // The trades and the camps: whoever eats first takes what it needs, the other what is left.
+  let campWanted = 0; for (const c of camps) campWanted += c.food;
+  const net = foodMade - eaten, surplus = Math.max(0, net), campsFirst = state.meta.feedFirst === 'camps';
+  const campUsed = Math.min(campsFirst ? surplus : Math.max(0, surplus - foodWanted), campWanted);
+  const foodUsed = Math.min(campsFirst ? Math.max(0, surplus - campUsed) : surplus, foodWanted);
   const supply = foodWanted > 0 ? foodUsed / foodWanted : 0, fed = TRADE_FLOOR + (1 - TRADE_FLOOR) * supply;
+  const campSupply = campWanted > 0 ? campUsed / campWanted : 0, campFed = 1 + WOOD_FED * campSupply;
+  for (const c of camps) { const w = BUILDINGS.lumber.out.wood;
+    base.wood += w * c.m * WOOD_FED * campSupply; rates.wood += w * c.live * WOOD_FED * campSupply;
+    tiles[c.k].mult = c.live * campFed; tiles[c.k].out.wood = w * c.m * campFed; tiles[c.k].supply = campSupply; }
   let ironUsed = 0, ironUsedLive = 0;
   for (const o of trades) {
     const def = BUILDINGS[o.id]; tiles[o.k].supply = supply;
@@ -471,9 +487,10 @@ function compute(opts) {
     if (o.id === 'smith') { tiles[o.k].run = smithRun; ironUsed += o.iron * smithRun; ironUsedLive += o.iron * smithRun * (o.live / o.m || 0); }
   }
   // Starving towns have no spare food, and their mines and forges slow alike, so the live run is the same.
-  base.food = rates.food = net - foodUsed; // the trades never push it below what the villagers leave
+  // The trades and camps never push it below what the villagers leave (0 once they eat it all, never a rounding error under).
+  base.food = rates.food = net < 0 ? net : Math.max(0, net - foodUsed - campUsed);
   base.iron -= ironUsed; rates.iron -= ironUsedLive;
-  return { cap, rawCap, need, staff, mult, base, rates, eaten, tiles, foodMade, surplus, foodWanted, foodUsed, supply, fed, ironMade, ironWanted, ironUsed, smithRun };
+  return { cap, rawCap, need, staff, mult, base, rates, eaten, tiles, foodMade, surplus, foodWanted, foodUsed, supply, fed, ironMade, ironWanted, ironUsed, smithRun, campWanted, campUsed, campSupply };
 }
 // The snapshot the town would have with one more building of a kind on plot `key` (by default a plot with no
 // neighbours, so no adjacency), staffed as now. For previews only.
@@ -690,6 +707,15 @@ function claimDecree(id) {
   return { ok: true, icon: 'decrees', msg: d.title + ' — reward claimed' };
 }
 
+// Who eats the spare food first: 'trades' (the default) or 'camps'. A town setting, kept in meta so it outlasts a
+// reign, and it can be flipped back at any time: nothing is bought and nothing is lost.
+function setFeedFirst(who) {
+  if (who !== 'trades' && who !== 'camps') return fail();
+  if (state.meta.feedFirst === who) return { ok: true };
+  state.meta.feedFirst = who; calc = compute();
+  return { ok: true, icon: who === 'camps' ? 'lumber' : 'market', msg: who === 'camps' ? 'Spare food now goes first to the Woodcutters.' : 'Spare food now goes first to the Trades.' };
+}
+
 // Abdicate: bank the Crowns in meta and start a fresh run.
 function prestige() {
   if (!canPrestige()) return fail();
@@ -748,6 +774,7 @@ const TRADE_KINDS = Object.keys(TRADES);
 const FRONTIER_NOTE = 'Your borders can grow once more: the Frontier, a ring of new land around your map, is at the bottom of the Build tab.';
 const TRADER_NOTE = `Research above the Village Hall is now sold as charters by a travelling trader, who comes once you hold a Keep and then every ${TRADER_HOURS} hours with ${TRADER_OFFERS} to choose from. You buy one per visit, and visits wait for you. Everything you already know is kept.`;
 const EAT_NOTE = 'The trades now eat. Markets, Blacksmiths and Guildhalls share the food your town does not eat, and slow down when there is too little, so Farms and Mills matter again. Taverns no longer make gold or boost Cottages: trades beside a Tavern need less food, so it may pay to move one. Your food store is untouched.';
+const WOOD_NOTE = `Lumber Camps now eat too. Fed from the food your town does not eat, a camp makes up to ${WOOD_FED === 1 ? 'twice its' : 1 + WOOD_FED + ' times its'} wood; unfed, it makes what it always did. The trades still eat first: once you have both, tap a Lumber Camp or a trade to feed the Woodcutters first instead. Your food store is untouched.`;
 // Returns { state, notes }. Throws if the data is not a save at all (or is from a newer version).
 function sanitizeSave(raw, now) {
   if (!isObj(raw)) throw new Error('not a save');
@@ -775,6 +802,7 @@ function sanitizeSave(raw, now) {
   for (const k of ['clicks', 'prestiges', 'built', 'upgrades']) meta.stats[k] = int(st[k], 0, 0, 1e15);
   meta.stats.totalGold = num(st.totalGold, 0, 0, BIG);
   meta.stats.started = num(st.started, now, 0, now);
+  meta.feedFirst = m.feedFirst === 'camps' ? 'camps' : 'trades'; // version 9; older saves feed the trades first, as before, so no one's gold falls
 
   run.seed = int(r.seed, run.seed, -(2 ** 31), 2 ** 31);
   // Before version 8 the map was 11×11: its grid is set inside the 13×13 map, every tile moves out by one, and the
@@ -816,6 +844,7 @@ function sanitizeSave(raw, now) {
   // that already has one is told once why its income changed (one note, the latest rules, covers both).
   if (v < 6 && Object.keys(run.tiles).some(k => TRADE_KINDS.includes(run.tiles[k].id) || run.tiles[k].id === 'tavern')) notes.push(EAT_NOTE);
   if (old && run.exp >= 3) notes.push(FRONTIER_NOTE);
+  if (v < 9 && Object.keys(run.tiles).some(k => run.tiles[k].id === 'lumber')) notes.push(WOOD_NOTE); // version 9: the Lumber Camps eat
   if (dropped) notes.push(dropped + (dropped === 1 ? ' building in this save was not recognised and was removed.' : ' buildings in this save were not recognised and were removed.'));
   const research = isObj(r.research) ? r.research : {};
   for (const item of RESEARCH) if (research[item.id]) run.research[item.id] = 1;

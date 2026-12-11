@@ -32,6 +32,8 @@
 // Policy: none = never abdicate; castle = as soon as the game allows; crowns:N = whenever N Crowns are on offer;
 // once:N = the first time only; cycle:N:M = at N Crowns until minute M, then build up; pct:P = when the Crown
 // multiplier would rise by P percent. Taps (option taps): hand collections per second while the game is open.
+// feedFirst: 'camps' plays with the spare food going first to the Lumber Camps (the town setting); the default, as
+// in the game, is 'trades'. The bot never changes it during a run.
 //
 // It reports, per check-in, how many purchases it made (builds, kind upgrades, other, and how many of them were
 // charters: research above the Village Hall, which the purchases-per-check-in targets leave out), and the payback time of
@@ -55,6 +57,7 @@ function play(seed, opts) {
   const sim = loadSim(patch);
   const s = sim.newState(0); s.run = sim.newRun(seed, opts && opts.crowns); // with Crowns held, the head start a new kingdom gets
   if (opts && opts.crowns) s.meta.crowns = s.meta.bonusCrowns = opts.crowns; // what-if: start with Crowns already held
+  if (opts.feedFirst) s.meta.feedFirst = opts.feedFirst; // kept through every abdication, as in the game
   sim.setState(s);
   const B = sim.BUILDINGS, out = { seed, marks: {}, stamps: {}, prestiges: [], visits: [], paybacks: [], firsts: [], felt: [], kinds: { build: 0, up: 0, other: 0 }, names: [], foodBuys: { hunger: 0, gold: 0 }, buys: 0, charters: 0, moves: 0, frontier: [], fresh: 0, starve: 0, peakGold: 0, spent: { build: 0, up: 0, research: 0, hall: 0, expand: 0, rep: 0, clear: 0, clearGuild: 0 } };
   const run = () => sim.state.run;
@@ -260,7 +263,8 @@ function play(seed, opts) {
       return sim.neighbors(x, y).filter(([a, b]) => { const n = R.tiles[a + ',' + b]; return n && ids.includes(n.id); }).length; });
     const guilds = touching('guild', ['market', 'smith']), taverns = touching('tavern', ['market', 'smith', 'guild']);
     return { shares, gold: C.base.gold, fill: C.supply, run: C.smithRun, trades: sim.count('market') + sim.count('smith') + sim.count('guild'), markets: sim.count('market'), smiths: sim.count('smith'), taverns, store: C.eaten > 0 ? R.res.food / C.eaten : 0, foodMade: C.foodMade, eaten: C.eaten,
-      sold: C.foodUsed, wanted: C.foodWanted, ironMade: C.ironMade, ironUsed: C.ironUsed, ironStock: R.res.iron, guilds }; };
+      sold: C.foodUsed, wanted: C.foodWanted, ironMade: C.ironMade, ironUsed: C.ironUsed, ironStock: R.res.iron, guilds,
+      wood: C.base.wood, surplus: C.surplus, camps: sim.count('lumber'), campSupply: C.campSupply, campWanted: C.campWanted, campUsed: C.campUsed }; }; // the woodcutters: how well the camps are fed
   let t = 0, si = 0, hall = 1, runStart = 0, tapDebt = 0, econDue = null; // econDue: a hall whose economy is taken again at the end of the check-in that raised it
   // A new hall level, noted the moment it is raised (the town as it stands then, before the rest of that check-in's purchases).
   function noteHall() {
@@ -316,7 +320,7 @@ function play(seed, opts) {
       visit.builds = out.kinds.build - k0.build; visit.ups = out.kinds.up - k0.up; visit.other = out.kinds.other - k0.other;
       sim.setState(sim.state); visit.goldRate = sim.calc.base.gold; visit.rates = Object.assign({}, sim.calc.base); visit.runGold = run().gold; visit.pending = sim.pendingCrowns(); visit.crowns = sim.state.meta.crowns; visit.hallAfter = sim.hallLevel();
       visit.land = land(); visit.moved = moved;
-      { const e = econ(); visit.fill = e.fill; visit.run = e.run; visit.markets = e.markets; visit.trades = e.trades; visit.smiths = e.smiths; visit.store = e.store; visit.ironMade = e.ironMade; visit.ironUsed = e.ironUsed; visit.ironStock = e.ironStock; }
+      { const e = econ(); visit.fill = e.fill; visit.run = e.run; visit.markets = e.markets; visit.trades = e.trades; visit.smiths = e.smiths; visit.store = e.store; visit.ironMade = e.ironMade; visit.ironUsed = e.ironUsed; visit.ironStock = e.ironStock; visit.camps = e.camps; visit.campSupply = e.campSupply; visit.campWanted = e.campWanted; visit.surplus = e.surplus; }
       visit.waits = {}; if (sim.nextHallOpen()) { const hc = sim.upgradeCost(run().tiles[sim.HALL_KEY]); // hours the next hall still waits for each material at today's income
         for (const k in hc) { const need = hc[k] - run().res[k]; visit.waits[k] = need <= 0 ? 0 : sim.calc.base[k] > 0 ? need / sim.calc.base[k] / 3600 : Infinity; } }
       out.visits.push(visit); out.peakGold = Math.max(out.peakGold, visit.goldRate);
@@ -346,7 +350,8 @@ function summary(seed, opts) {
     payback: [1, 2, 3, 4, 5].map(h => payback(r, h)), firsts: r.firsts,
     opening: r.opening, felt: r.felt, buildingsAt: Object.fromEntries(['Manor', 'Keep', 'Castle', 'Palace'].filter(n => r.marks[n]).map(n => [n, r.marks[n].buildings])), palaceKinds: r.marks.Palace ? r.marks.Palace.kindsBuilt : null, expansions: [1, 2, 3, 4].map(i => r.marks['exp' + i] ? r.marks['exp' + i].min / 60 : null), frontierCrowns: r.marks.exp4 ? r.marks.exp4.crowns : null, frontier: r.frontier, moves: r.moves, palaceLevels: r.marks.Palace ? r.marks.Palace.levels : null,
     econPalace: r.marks.Palace ? r.marks.Palace.econ : null, econ20: r.marks.crowns20 ? r.marks.crowns20.econ : null, foodBuys: r.foodBuys,
-    visits: r.visits.map(v => ({ hour: v.hour, away: v.away, credited: v.credited, hall: v.hall, hallAfter: v.hallAfter, reign: v.reign, bought: v.bought, charters: v.charters, builds: v.builds, ups: v.ups, other: v.other, names: v.names, land: v.land, moved: v.moved, abdicated: v.abdicated, hallShare: v.hallShare, limit: v.limit, goldRate: v.goldRate, rates: v.rates, runGold: v.runGold, pending: v.pending, starving: v.starving, fill: v.fill, run: v.run, markets: v.markets, trades: v.trades, smiths: v.smiths, store: v.store, ironMade: v.ironMade, ironUsed: v.ironUsed, ironStock: v.ironStock, waits: v.waits })) };
+    visits: r.visits.map(v => ({ hour: v.hour, away: v.away, credited: v.credited, hall: v.hall, hallAfter: v.hallAfter, reign: v.reign, bought: v.bought, charters: v.charters, builds: v.builds, ups: v.ups, other: v.other, names: v.names, land: v.land, moved: v.moved, abdicated: v.abdicated, hallShare: v.hallShare, limit: v.limit, goldRate: v.goldRate, rates: v.rates, runGold: v.runGold, pending: v.pending, starving: v.starving, fill: v.fill, run: v.run, markets: v.markets, trades: v.trades, smiths: v.smiths, store: v.store, ironMade: v.ironMade, ironUsed: v.ironUsed, ironStock: v.ironStock, camps: v.camps, campSupply: v.campSupply, campWanted: v.campWanted, surplus: v.surplus, waits: v.waits })),
+    econAt: Object.fromEntries(['Keep', 'Castle', 'Palace'].filter(n => r.marks[n]).map(n => [n, r.marks[n].econ])) }; // the town as each hall was raised (the Palace at the end of its check-in)
 }
 // Runs a list of { seed, opts } in parallel child processes; resolves to their summaries in the same order.
 function runAll(todo, jobs) {

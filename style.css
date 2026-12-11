@@ -150,6 +150,12 @@ aside { flex: 1 1 0; min-width: 300px; max-width: 520px; display: flex; flex-dir
 .btn.cant { background: #9c8a7a; border-color: #6b5e52; box-shadow: 0 2px 0 #6b5e52; }
 .btn.alt { background: var(--wood2); border-color: #000; box-shadow: 0 2px 0 #000; }
 .btn.alt .cost { opacity: .85; }
+/* Who eats the spare food first: two buttons side by side, the chosen one filled */
+.feedfirst .segs { display: inline-flex; vertical-align: middle; white-space: nowrap; }
+.seg { padding: 3px 10px; min-height: 28px; font-size: 13px; background: #fbf2d8; border: 1px solid #a88f5a; }
+.seg:first-child { border-radius: 6px 0 0 6px; }
+.seg + .seg { border-left: 0; border-radius: 0 6px 6px 0; }
+.seg.on { background: var(--red); border-color: #4d0e0e; color: #fff; font-weight: bold; cursor: default; }
 .btn.glow { animation: pulse 1s infinite; background: var(--good); border-color: #174217; box-shadow: 0 2px 0 #174217; }
 .btn .cost .lack { color: #ffd0c0; }
 .bar { height: 10px; background: #cbb787; border-radius: 5px; overflow: hidden; margin: 6px 0; }
@@ -273,6 +279,8 @@ hr { border: 0; border-top: 1px solid #a88f5a; margin: 10px 0; }
   #inspector .narrow { display: block; }
   #inspector .hallend.narrow p { margin: 0; font-size: 13px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* three lines that fit a 60px strip */
   #inspector .bstats p.stat { display: inline; margin: 0 10px 0 0; }
+  #inspector .bstats p.stat.feedfirst { display: block; margin: 3px 0 0; }   /* the setting gets a line of its own, buttons big enough to tap */
+  .seg { min-height: 32px; padding: 3px 12px; }
   #inspector .job { display: none; margin: 0 0 2px; font-size: 12px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* one line, on phones tall enough for it */
 }
 /* Taller phones have room for more lines of detail under the map (an 11x11 map still fits its 490px at 390x844). */

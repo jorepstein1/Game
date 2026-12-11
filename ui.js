@@ -75,13 +75,15 @@ const addsHTML = adds => { const ks = Object.keys(adds).filter(r => adds[r] > 0)
 const staffAfter = work => Math.min(1, state.run.pop / Math.max(1, calc.need + (work || 0)));
 // Buildings that feed or are the trades (food and every trade, iron and the forges, the Guildhall and the Tavern) are
 // previewed with the game's own rules, so a Farm's card shows the gold its food brings the trades and a Blacksmith's the iron it uses.
+// Lumber Camps eat spare food too, so a camp's card, and a Farm's or Mill's once a camp stands, are previewed the same way (the wood the camps make from the food).
 const TRADE_LINKED = ['farm', 'mill', 'market', 'tavern', 'mine', 'smith', 'guild'];
 const anyTrade = () => count('market') + count('smith') + count('guild') > 0;
+const fedLinked = id => TRADES[id] || id === 'lumber' || (TRADE_LINKED.includes(id) && anyTrade()) || ((id === 'farm' || id === 'mill') && count('lumber') > 0);
 function diffAdds(after) { const before = compute({ staff: calc.staff }), a = {};
   for (const r in before.base) { const d = after.base[r] - before.base[r]; if (Math.abs(d) > 1e-9) a[r] = d; } return a; }
 function buildAdds(id) { const d = BUILDINGS[id], a = {}, L = kindLevel(id), st = d.work ? staffAfter(d.work * L) : 1;
   if (id === 'tavern') return anyTrade() ? tavernBest() : a;
-  if (TRADES[id] || (TRADE_LINKED.includes(id) && anyTrade())) { const o = diffAdds(afterBuild(id)); for (const r in o) o[r] *= st; return o; }
+  if (fedLinked(id)) { const o = diffAdds(afterBuild(id)); for (const r in o) o[r] *= st; return o; }
   if (d.glob) for (const r in calc.base) { if (calc.base[r] > 0) a[r] = calc.base[r] * d.glob * L; }
   else for (const r in d.out || {}) a[r] = d.out[r] * levelMultAt(id, L) * calc.mult * researchMult(id) * (d.out.food ? repBonus('food') : 1) * st;
   return a; }
@@ -124,14 +126,31 @@ function kindUpgradeButton(id, cls, short) {
 }
 const kindLine = id => `level ${kindLevel(id)} · ${count(id)} standing`;
 function researchAdds(r) { const a = {}; if (!r.mult) return a;
-  if (Object.keys(r.mult).some(id => TRADE_LINKED.includes(id)) && anyTrade()) { const had = state.run.research[r.id]; state.run.research[r.id] = 1;
+  if (Object.keys(r.mult).some(id => fedLinked(id) && id !== 'lumber')) { const had = state.run.research[r.id]; state.run.research[r.id] = 1;
     const after = compute({ staff: calc.staff }); if (had) state.run.research[r.id] = had; else delete state.run.research[r.id]; return diffAdds(after); }
   for (const k in calc.tiles) { const t = state.run.tiles[k], o = BUILDINGS[t.id] && BUILDINGS[t.id].out; if (o && r.mult[t.id]) for (const res in o) a[res] = (a[res] || 0) + o[res] * calc.tiles[k].mult * (r.mult[t.id] - 1); }
   return a; }
 // The trades in plain words, for the resource bar, the panels and the build cards.
 const pctOf = x => Math.round(Math.max(0, Math.min(1, x)) * 100) + '%';
 const tavernCut = l => pctOf(1 - 1 / (1 + TAVERN_SAVING * Math.sqrt(l))); // the share of food a Tavern of level l saves a trade beside it
-const tradeLine = () => `Trades eat ${fmtRate(calc.foodUsed).slice(1, -2)} of ${fmtRate(calc.surplus).slice(1, -2)} spare food/s (${pctOf(calc.supply)} fed)`;
+// Who eats the spare food, in the order they eat it: "Trades eat 3 of 10 spare food/s (100% fed), then Woodcutters 7 (60% fed)".
+const anyEater = () => anyTrade() || count('lumber') > 0;
+function tradeLine() {
+  const n = x => fmtRate(x).slice(1, -2), t = anyTrade() && { who: 'Trades', used: calc.foodUsed, fed: calc.supply }, c = count('lumber') > 0 && { who: 'Woodcutters', used: calc.campUsed, fed: calc.campSupply };
+  const [a, b] = state.meta.feedFirst === 'camps' ? [c || t, c && t] : [t || c, t && c];
+  return `${a.who} eat ${n(a.used)} of ${n(calc.surplus)} spare food/s (${pctOf(a.fed)} fed)` + (b ? `, then ${b.who} ${n(b.used)} (${pctOf(b.fed)} fed)` : '');
+}
+// What would feed the Lumber Camps, when they are short.
+function campNote() {
+  if (calc.campSupply >= 0.995) return '';
+  return calc.surplus <= 0 ? 'No spare food: build Farms or a Mill.' : `More Farms or a Mill would feed them${anyTrade() && state.meta.feedFirst !== 'camps' ? ' (the trades eat first)' : ''}.`;
+}
+// Who eats the spare food first: on Lumber Camp and trade panels, once the town has both (before that there is nothing to choose).
+function feedFirstHTML() {
+  if (!(count('lumber') > 0 && anyTrade())) return '';
+  const on = state.meta.feedFirst, b = (who, label) => `<button class="seg${on === who ? ' on' : ''}" data-act="feedFirst" data-id="${who}" aria-pressed="${on === who}">${label}</button>`;
+  return `<p class="stat feedfirst"><span class="nw">Spare food goes first to:</span> <span class="segs">${b('trades', 'Trades')}${b('camps', 'Woodcutters')}</span></p>`;
+}
 const forgeLine = () => `Forges use ${fmtRate(calc.ironUsed).slice(1, -2)} iron/s (running at ${pctOf(calc.smithRun)})`;
 // What would feed the trades, when they are short.
 function tradeNote() {
@@ -224,7 +243,7 @@ function renderResources() {
     if (r === 'iron' && hallLevel() < 3 && !res.iron) continue;
     if (r === 'stone' && !res.stone && !count('quarry')) continue;
     const bad = r === 'food' && run.starving;
-    const tip = RESOURCES[r].name + (r === 'food' && anyTrade() ? '. ' + tradeLine() : r === 'iron' && count('smith') ? '. ' + forgeLine() : '');
+    const tip = RESOURCES[r].name + (r === 'food' && anyEater() ? '. ' + tradeLine() : r === 'iron' && count('smith') ? '. ' + forgeLine() : '');
     h += `<div class="chip${bad ? ' bad' : ''}" title="${tip}"><span>${RESOURCES[r].icon}<b>${fmt(res[r])}</b></span><small class="${calc.rates[r] < 0 ? 'neg' : ''}">${fmtRate(calc.rates[r]).replace('/s', '<i>/s</i>')}</small></div>`;
   }
   const full = foodRateAt(calc.cap), hungry = run.pop < calc.cap - 0.5 && full < 0 && !run.starving;
@@ -286,6 +305,7 @@ function buildingStats(id) {
   if (id === 'tavern') h += `<p class="stat">Adjacent ${BUILD_ORDER.filter(o => TRADES[o]).map(o => plural(o) + ' ' + BUILDINGS[o].icon).join(', ')} need <b>${tavernCut(1)}</b> less food (more with its level)</p>`;
   else for (const o of BUILD_ORDER) if (boosts(o, id)) h += `<p class="stat">Boosts adjacent ${plural(o)} ${BUILDINGS[o].icon} by <b>${pct(BUILDINGS[o].adj.building[id])}</b> per level</p>`;
   if (TRADES[id]) h += `<p class="stat">Eats spare food: <b>${fmt(TRADES[id].food * (d.out ? d.out.gold : 1) * Math.pow(TRADE_NEED_GROWTH, kindLevel(id) - 1) * calc.mult)} ${RESOURCES.food.icon}/s</b> at full staff${id === 'smith' ? ' and iron' : ''}</p>`;
+  if (id === 'lumber') h += `<p class="stat">Eats spare food: <b>${fmt(WOOD_FOOD * d.out.wood * Math.pow(TRADE_NEED_GROWTH, kindLevel(id) - 1) * calc.mult)} ${RESOURCES.food.icon}/s</b> at full staff; fed, it makes up to <b>×${1 + WOOD_FED}</b> wood</p>`;
   return h;
 }
 // Shown before buying housing the farms cannot feed: villagers only move in while there is food for them.
@@ -321,6 +341,8 @@ function renderInspector() {
       if (d.out) h += '<p class="stat">Making ' + Object.keys(d.out).map(r => `<b>${fmtRate(d.out[r] * info.mult)} ${RESOURCES[r].icon}</b>`).join(' ') + '</p>';
       if (d.glob) h += `<p class="stat">All production <b>${pct(d.glob * kindLevel(t.id) * calc.staff)}</b></p>`;
       if (TRADES[t.id]) h += `<p class="stat">Fed: <b>${pctOf(info.supply)}</b>${info.tavern ? ` · <span class="nw">${pctOf(info.tavern)} less food (Tavern)</span>` : ''}<span class="wide"> · ${tradeLine()}. ${tradeNote()}</span></p>`;
+      if (t.id === 'lumber') h += `<p class="stat">Fed: <b>${pctOf(info.supply)}</b> · <span class="nw">eats ${fmtRate((info.need || 0) * (info.supply || 0)).slice(1, -2)} of ${fmtRate(info.need || 0).slice(1)} ${RESOURCES.food.icon}</span><span class="wide">. Fully fed it makes ×${1 + WOOD_FED} wood. ${tradeLine()}. ${campNote()}</span></p>`;
+      if (TRADES[t.id] || t.id === 'lumber') h += feedFirstHTML();
       if (t.id === 'smith') h += `<p class="stat"><span class="nw">Running at <b>${pctOf(info.run)}</b></span><span class="wide"> · ${forgeLine()}.${calc.smithRun < 0.995 ? ' More Mines would run them harder.' : ''}</span></p>`;
       if (t.id === 'tavern') h += `<p class="stat">${tavernLine(k)}</p>`;
       if (t.id === 'guild') h += `<p class="stat">${guildLine(k)}</p>`;
@@ -638,6 +660,7 @@ const CITY_ACTIONS = {
   research(id) { say(buyResearch(id)); },
   charter(id) { say(buyResearch(id)); },
   dismissTrader() { say(dismissTrader()); },
+  feedFirst(who) { say(setFeedFirst(who)); },
   rep(id) { buyRepeatable(id); },
   expand() { const r = expand(); say(r); if (r.ok) ui.sheet = false; }, // close the sheet on a phone so the new land shows
   clear(k) { say(clearLand(k)); },

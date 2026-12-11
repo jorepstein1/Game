@@ -201,7 +201,7 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
     'with the Manor within reach a Cottage card says what buying it does to the wait; workplaces the town could not staff make no such claim ' + JSON.stringify([guide.near.cottage, guide.near.lumber, guide.near.quarry]));
   ok(/Rest: time away counts extra once the town has worked undisturbed for 1h 0m more since your last purchase\./.test(guide.near.rest0) && /Rested: time away counts extra, because the town has worked undisturbed since your last purchase\./.test(guide.near.rest1), 'the next-hall card says where the rested bonus stands ' + JSON.stringify([guide.near.rest0, guide.near.rest1]));
   ok(/You can abdicate: 20 Crowns on offer/.test(guide.near.abd) && /You can abdicate: 20 Crowns on offer/.test(guide.near.realm || ''), 'when abdication is open the next-hall card and the Realm tab say so, with the Crowns on offer ' + JSON.stringify(guide.near.realm));
-  ok(/adds \+\d.*\[Food\]/.test(guide.farm || '') && /adds \+\d.*\[Gold\]/.test(guide.cot || '') && /adds \+\d.*\[Wood\]/.test(guide.res || ''), 'build and research cards say what the purchase adds per second ' + JSON.stringify([guide.farm, guide.cot, guide.res]));
+  ok(/adds \+\d.*\[(Food|Wood)\]/.test(guide.farm || '') && /adds \+\d.*\[Gold\]/.test(guide.cot || '') && /adds \+\d.*\[Wood\]/.test(guide.res || ''), 'build and research cards say what the purchase adds per second ' + JSON.stringify([guide.farm, guide.cot, guide.res]));
   ok(guide.titles.length === 3 && /A Roof Overhead/.test(guide.titles[0]) && guide.claimable.join() === 'true,true,false' && guide.pinned === 'bread' && /Daily Bread/.test(guide.goal) && guide.after.done.join() === 'timber' && guide.after.open.join() === 'roof,bread,hamlet' && guide.after.pinned === 'bread',
     'three decrees are open at once; any can be claimed, one can be pursued, and claiming one brings the next ' + JSON.stringify(guide.after));
   // Collect Taxes is a start-of-game button: it is hidden from the Manor on, so the key-repeat check runs at a Village Hall
@@ -318,11 +318,11 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
     ui.paused = true; localStorage.setItem(SAVE_KEY, JSON.stringify(old)); });
   await page.reload(); await page.waitForFunction(() => typeof state === 'object' && document.querySelector('.tile'));
   const mig = await page.evaluate(() => ({ v: state.v, decree: state.meta.decree, crowns: state.meta.crowns, bonus: state.meta.bonusCrowns, pend: pendingCrowns(), cap: calc.cap, tiles: Object.keys(state.run.tiles).length, pop: state.run.pop, clock: Math.round(state.run.clock), fest: state.run.buffUntil !== undefined, terrain: (() => { const g = frontierRing(embedInner(genTerrainLegacy(12345)), 12345); for (let x = 0; x < 13; x++) for (let y = 0; y < 13; y++) if (!state.run.tiles[x + ',' + y] && g[x][y] !== state.run.terrain[x][y]) return false; return true; })(), modal: !document.getElementById('modal').hidden, notes: document.getElementById('modalbox').textContent }));
-  ok(mig.v === 8 && mig.decree === 'coffers' && mig.crowns === 19 && mig.bonus === 0 && mig.pend >= 0 && mig.tiles === 4 && mig.terrain && !mig.fest && mig.modal && /1 building in this save was not recognised/.test(mig.notes) && /predates the rebalance/.test(mig.notes) && /The trades now eat/.test(mig.notes), 'v1 save migrated, and what changed is said in the welcome-back dialog ' + JSON.stringify(mig));
+  ok(mig.v === 9 && mig.decree === 'coffers' && mig.crowns === 19 && mig.bonus === 0 && mig.pend >= 0 && mig.tiles === 4 && mig.terrain && !mig.fest && mig.modal && /1 building in this save was not recognised/.test(mig.notes) && /predates the rebalance/.test(mig.notes) && /The trades now eat/.test(mig.notes), 'v1 save migrated, and what changed is said in the welcome-back dialog ' + JSON.stringify(mig));
   ok(mig.clock >= 29 && mig.clock <= 33 && !/Away/.test(mig.notes), 'a 30s reload gap is credited without an away summary (' + mig.clock + 's)');
   await page.evaluate(() => closeModal());
   const stored = await page.evaluate(() => { save(); const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return { v: s.v, grid: Array.isArray(s.run.terrain) && s.run.terrain.length === 13, decree: s.meta.decree, keys: Object.keys(s).sort().join() }; });
-  ok(stored.v === 8 && stored.grid && stored.decree === 'coffers' && stored.keys === 'last,meta,run,v', 'new saves carry a version, the terrain grid and the decree id ' + JSON.stringify(stored));
+  ok(stored.v === 9 && stored.grid && stored.decree === 'coffers' && stored.keys === 'last,meta,run,v', 'new saves carry a version, the terrain grid and the decree id ' + JSON.stringify(stored));
   ok(errs.length === 0, 'mobile: no console errors ' + JSON.stringify(errs));
 
   // --- corrupt / hostile stored saves fall back to a fresh game and keep a copy
@@ -693,6 +693,62 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
     await cx.close();
   }
 
+  // --- the woodcutters: a Lumber Camp says how well it is fed and what it eats; once the town has a trade too, the camp and
+  //     trade panels hold the setting "Spare food goes first to: Trades | Woodcutters"; a Farm's card counts the wood it brings
+  for (const [w, h] of [[360, 640], [360, 740], [390, 844], [1280, 800]]) {
+    const cx = await br.newContext({ viewport: { width: w, height: h }, hasTouch: w < 800, isMobile: w < 800, deviceScaleFactor: 2, reducedMotion: 'reduce' }), pg = await cx.newPage(), e8 = []; watch(pg, e8);
+    await pg.goto(URL); await pg.waitForFunction(() => typeof state === 'object' && document.querySelector('.tile')); await fresh(pg);
+    const T = s => pg.evaluate(s => { const e = document.querySelector(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : null; }, s);
+    // A camp and no trade: the Fed line, no setting; the food chip names the Woodcutters; a Farm's card adds wood.
+    const lone = await pg.evaluate(() => { const run = state.run; run.terrain = run.terrain.map(c => c.map(() => 'plain')); run.exp = 1; run.tiles[HALL_KEY].level = 2; run.res = { gold: 1e9, food: 1e5, wood: 1e9, stone: 1e9, iron: 0 };
+      const put = (k, id) => { run.tiles[k] = { kind: 'building', id }; }; put('5,7', 'lumber'); put('4,7', 'lumber'); put('7,7', 'farm'); put('7,5', 'cottage'); put('4,5', 'cottage');
+      calc = compute(); run.pop = calc.cap; ui.mapN = 0; calc = compute(); ui.sel = { tile: '5,7' }; ui.sheet = false; render();
+      const ins = document.getElementById('inspector'), out = { text: ins.innerText.replace(/\s+/g, ' '), control: !!ins.querySelector('.feedfirst'), fits: ins.scrollHeight <= ins.clientHeight + 1, docW: document.documentElement.scrollWidth,
+        tip: [...document.querySelectorAll('#res .chip')].map(c => c.title).find(t => /^Food/.test(t)) };
+      ui.sel = {}; ui.tab = 'build'; ui.sheet = true; render(); const card = document.querySelector('#panel .card[data-id="farm"] .adds'); out.farmAdds = card ? card.innerHTML : '';
+      ui.sheet = false; render(); return out; });
+    ok(/Fed: \d+% · eats [\d.]+ of [\d.]+\/s/.test(lone.text) && !lone.control && (w > 800 || lone.fits) && lone.docW <= w && /Woodcutters eat [\d.]+ of [\d.]+ spare food\/s \(\d+% fed\)/.test(lone.tip || '') && !/Trades/.test(lone.tip) && /sp-wood/.test(lone.farmAdds),
+      `${w}x${h}, camps and no trade: the camp says Fed and what it eats, no setting yet (nothing to choose), the food chip names the Woodcutters, a Farm's card adds wood ` + JSON.stringify(lone));
+    if (w > 800) ok(/Fully fed it makes ×2 wood/.test(lone.text) && /More Farms or a Mill would feed them/.test(lone.text), `${w}px: the camp panel says what feeding does and what would feed it ` + JSON.stringify(lone.text));
+    // A Market as well: the setting shows on the camp and on the Market, tapping it switches who eats first.
+    const look = () => pg.evaluate(() => { const ins = document.getElementById('inspector'), f = ins.querySelector('.feedfirst');
+      if (!f) return { control: false };
+      f.scrollIntoView({ block: 'nearest' }); const ir = ins.getBoundingClientRect(), btns = [...f.querySelectorAll('button')].map(b => { const r = b.getBoundingClientRect();
+        return { label: b.textContent, on: b.classList.contains('on'), pressed: b.getAttribute('aria-pressed'), whole: b.scrollWidth <= b.clientWidth + 1 && r.left >= ir.left - 0.5 && r.right <= ir.right + 0.5 && r.top >= ir.top - 0.5 && r.bottom <= ir.bottom + 0.5, h: Math.round(r.height), right: r.right }; });
+      const bar = document.getElementById('buildbar').getBoundingClientRect();
+      return { control: true, text: f.innerText.replace(/\s+/g, ' '), btns, aboveBar: innerWidth > 800 || btns.every(b => b.right <= innerWidth) && f.getBoundingClientRect().bottom <= bar.top + 1, docW: document.documentElement.scrollWidth, all: ins.innerText.replace(/\s+/g, ' ') }; });
+    await pg.evaluate(() => { state.run.tiles['5,5'] = { kind: 'building', id: 'market' }; calc = compute(); state.run.pop = calc.cap; calc = compute(); ui.sel = { tile: '5,7' }; render(); }); await settle(pg);
+    const camp = await look(); await shot(pg, `woodcutters-camp-${w}x${h}.png`);
+    await pg.evaluate(() => { ui.sel = { tile: '5,5' }; render(); }); await settle(pg); const market = await look();
+    await pg.evaluate(() => { ui.sel = { tile: '7,7' }; render(); }); const farm = await look();
+    ok(camp.control && market.control && !farm.control && /Spare food goes first to: Trades Woodcutters/.test(camp.text) && camp.btns.map(b => b.label + (b.on ? '*' : '') + b.pressed).join() === 'Trades*true,Woodcuttersfalse' && camp.btns.every(b => b.whole) && camp.aboveBar && camp.docW <= w
+      && market.btns.every(b => b.whole) && market.docW <= w && (w > 800 || camp.btns.every(b => b.h >= 30)),
+      `${w}x${h}: with a camp and a trade, the camp and Market panels show the setting (trades first), whole and on screen, and a Farm's does not ` + JSON.stringify([camp, market.btns]));
+    await pg.evaluate(() => { ui.sel = { tile: '5,7' }; render(); }); await settle(pg);
+    await pg.evaluate(() => document.querySelector('#inspector .feedfirst [data-id="camps"]').scrollIntoView({ block: 'nearest' }));
+    await pg[w < 800 ? 'tap' : 'click']('#inspector .feedfirst [data-id="camps"]'); await settle(pg);
+    const flipped = await pg.evaluate(() => ({ who: state.meta.feedFirst, on: document.querySelector('#inspector .feedfirst .on').dataset.id, tip: [...document.querySelectorAll('#res .chip')].map(c => c.title).find(t => /^Food/.test(t)), toast: document.getElementById('toasts').textContent }));
+    await shot(pg, `woodcutters-camps-first-${w}x${h}.png`);
+    ok(flipped.who === 'camps' && flipped.on === 'camps' && /Woodcutters eat [\d.]+ of [\d.]+ spare food\/s \(\d+% fed\), then Trades [\d.]+ \(\d+% fed\)/.test(flipped.tip) && /first to the Woodcutters/.test(flipped.toast),
+      `${w}x${h}: tapping Woodcutters feeds the camps first; the food chip names both, camps first ` + JSON.stringify(flipped));
+    await pg.evaluate(() => { ui.sel = { tile: '5,5' }; render(); document.querySelector('#inspector .feedfirst [data-id="trades"]').click(); });
+    const back = await pg.evaluate(() => ({ who: state.meta.feedFirst, tip: [...document.querySelectorAll('#res .chip')].map(c => c.title).find(t => /^Food/.test(t)) }));
+    ok(back.who === 'trades' && /Trades eat [\d.]+ of [\d.]+ spare food\/s \(\d+% fed\), then Woodcutters [\d.]+ \(\d+% fed\)/.test(back.tip), `${w}x${h}: and back from the Market panel ` + JSON.stringify(back));
+    ok(e8.length === 0, `${w}x${h} woodcutters: no console errors ` + JSON.stringify(e8));
+    await cx.close();
+  }
+  // --- a version-8 save with a Lumber Camp: the welcome back says once that the camps eat and where the setting is
+  { const cx = await br.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, reducedMotion: 'reduce' }), pg = await cx.newPage(), e9 = []; watch(pg, e9);
+    await pg.goto(URL); await pg.waitForFunction(() => typeof state === 'object' && document.querySelector('.tile')); await fresh(pg);
+    await pg.evaluate(() => { state.run.res = { gold: 1e5, food: 1e3, wood: 1e5, stone: 1e3, iron: 0 }; state.run.terrain[5][7] = 'plain'; build('5,7', 'lumber'); const s = JSON.parse(serialize()); s.v = 8; delete s.meta.feedFirst; s.last = Date.now() - 3 * 3600 * 1000;
+      ui.paused = true; localStorage.setItem(SAVE_KEY, JSON.stringify(s)); });
+    await pg.reload(); await pg.waitForFunction(() => typeof state === 'object' && document.querySelector('.tile'));
+    const got = await pg.evaluate(() => { const m = document.getElementById('modalbox'), r = m.getBoundingClientRect(); return { open: !document.getElementById('modal').hidden, text: m.innerText.replace(/\s+/g, ' '), fits: r.top >= 0 && r.bottom <= innerHeight, v: state.v, who: state.meta.feedFirst }; });
+    await shot(pg, 'woodcutters-oldsave-360x740.png');
+    ok(got.open && /Lumber Camps now eat too/.test(got.text) && /tap a Lumber Camp or a trade to feed the Woodcutters first/.test(got.text) && got.fits && got.v === 9 && got.who === 'trades', 'a version-8 save with a camp: the welcome back says the camps now eat and where the setting is, and feeds the trades first ' + JSON.stringify(got));
+    ok(e9.length === 0, 'woodcutters old save: no console errors ' + JSON.stringify(e9));
+    await cx.close(); }
+
   // --- a save from before the trades had jobs: the welcome back says once what changed; a fresh game never does
   { const cx = await br.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, reducedMotion: 'reduce' }), pg = await cx.newPage(), e5 = []; watch(pg, e5);
     await pg.goto(URL); await pg.waitForFunction(() => typeof state === 'object' && document.querySelector('.tile'));
@@ -705,7 +761,7 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
       return pg.evaluate(() => { const m = document.getElementById('modalbox'), r = m.getBoundingClientRect(); return { open: !document.getElementById('modal').hidden, text: m.innerText.replace(/\s+/g, ' '), notes: m.querySelectorAll('.loadnote').length, toasts: document.getElementById('toasts').textContent, fits: r.top >= 0 && r.bottom <= innerHeight, v: state.v, stored: JSON.parse(localStorage.getItem(SAVE_KEY)).v }; }); };
     const first = await load(); await shot(pg, 'oldsave-welcome-360x740.png');
     ok(first.open && /^Welcome back Away 3 h\./.test(first.text) && first.notes === 2 && /travelling trader/.test(first.text) && /The trades now eat\. Markets, Blacksmiths and Guildhalls share the food your town does not eat/.test(first.text) && /trades beside a Tavern need less food/.test(first.text)
-      && !/trades now eat/.test(first.toasts) && first.fits && first.v === 8 && first.stored === 8, 'first load of a version-4 save: the welcome back explains the new rules in one note (and the trader in another), and the save is rewritten as version 8 ' + JSON.stringify(first));
+      && !/trades now eat/.test(first.toasts) && first.fits && first.v === 9 && first.stored === 9, 'first load of a version-4 save: the welcome back explains the new rules in one note (and the trader in another), and the save is rewritten as version 9 ' + JSON.stringify(first));
     await pg.evaluate(() => { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); s.last = Date.now() - 3 * 3600 * 1000; localStorage.setItem(SAVE_KEY, JSON.stringify(s)); ui.paused = true; });
     const second = await load();
     ok(second.open && /Away 3 h/.test(second.text) && !second.notes && !/trades now eat/.test(second.text + second.toasts), 'the next load shows the usual welcome back without the note ' + JSON.stringify(second.text));

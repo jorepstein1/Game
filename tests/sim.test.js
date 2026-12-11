@@ -689,7 +689,7 @@ test('terrain is deterministic per seed; version-1 saves keep the old generator'
 });
 
 test('a missing grid is regrown by the generator that made the map (run.gen)', sim => {
-  const run = sim.newRun(4242); assert.strictEqual(run.gen, 3, 'new maps are marked as features with the Frontier (gen 3)'); assert.strictEqual(sim.SAVE_VERSION, 8);
+  const run = sim.newRun(4242); assert.strictEqual(run.gen, 3, 'new maps are marked as features with the Frontier (gen 3)'); assert.strictEqual(sim.SAVE_VERSION, 9);
   const s = sim.newState(0); s.run = run; const raw = plain(s); delete raw.run.terrain;
   let got = sim.sanitizeSave(raw, 1000).state.run; assert.strictEqual(got.gen, 3); assert.deepStrictEqual(plain(got.terrain), plain(sim.genTerrain(4242)), 'gen 3: genTerrain');
   raw.run.gen = 2; got = sim.sanitizeSave(raw, 1000).state.run; assert.deepStrictEqual(plain(got.terrain), plain(sim.genTerrain(4242)), 'gen 2: the same inner map, and the same Frontier'); raw.run.gen = 3;
@@ -913,6 +913,129 @@ test('previews: afterBuild of a Farm or Tavern next to a short Market shows gold
   assert.ok(after.base.gold > c0.base.gold, 'a Farm brings gold through the Market'); assert.strictEqual(JSON.stringify(plain(sim.state.run.tiles)), before);
   assert.ok(sim.afterBuild('tavern', '2,1').base.gold > c0.base.gold, 'a Tavern beside it does too'); assert.strictEqual(sim.afterBuild('tavern').base.gold, c0.base.gold, 'a Tavern alone does nothing');
   const smith = sim.afterBuild('smith'); assert.ok(smith.base.gold === c0.base.gold || smith.smithRun === 0, 'a Blacksmith with no Mine adds no gold');
+});
+
+// ── Woodcutters: Lumber Camps eat spare food too, after the trades or before them (state.meta.feedFirst; see data.js, WOOD_FOOD) ──
+// `main` is the same game with camps that want no food: the rules as they were before the camps ate.
+const mainSim = () => loadSim({ WOOD_FOOD: 0 });
+const twin = (sim, other) => { other.setState(JSON.parse(sim.serialize())); return other.calc; }; // the same town, loaded in the other game
+// Farms on the rows below the hall, fewer or more, and Granaries, until `want(calc)` holds: a town with just so much spare food.
+const feedUntil = (sim, want) => { const run = sim.state.run;
+  for (let g = 0; g <= 60; g += 10) for (let n = 0; n <= 52; n++) { for (let i = 0; i < 52; i++) { const k = (i % 13) + ',' + (8 + Math.floor(i / 13)); if (i < n) run.tiles[k] = { kind: 'building', id: 'farm' }; else delete run.tiles[k]; }
+    run.repeatables.food = g; const c = restaff(sim); if (want(c)) return c; }
+  throw new Error('no such town'); };
+const campsOk = c => [c.campWanted, c.campUsed, c.campSupply].every(Number.isFinite) && c.campSupply >= 0 && c.campSupply <= 1 + 1e-12;
+
+test('woodcutters: an unfed camp makes exactly today\'s wood, a fully fed one (1 + WOOD_FED) times it, and partly fed in a straight line', sim => {
+  const old = mainSim();
+  // Unfed: a Market eats all the spare food first.
+  trades(sim, [['1,1', 'market'], ['3,1', 'farm'], ['5,1', 'lumber'], ['7,1', 'lumber']]); let c = sim.calc, m = twin(sim, old);
+  assert.ok(c.surplus > 0 && c.surplus < c.foodWanted && c.campWanted > 0, 'the Market wants more than there is');
+  assert.strictEqual(c.campUsed, 0); assert.strictEqual(c.campSupply, 0); assert.strictEqual(c.base.wood, m.base.wood, 'unfed: today\'s wood, to the bit');
+  assert.strictEqual(c.base.gold, m.base.gold, 'and today\'s gold'); assert.strictEqual(c.base.food, m.base.food, 'and today\'s food income');
+  for (const k of ['5,1', '7,1']) { assert.strictEqual(c.tiles[k].out.wood, m.tiles[k].out.wood); assert.strictEqual(c.tiles[k].supply, 0); }
+  // Fully fed: Farms enough for both.
+  c = manyFarms(sim, 4); m = twin(sim, old); assert.ok(c.surplus > c.foodWanted + c.campWanted, 'plenty of Farms');
+  assert.strictEqual(c.campSupply, 1); near(c.base.wood, (1 + sim.WOOD_FED) * m.base.wood, 1e-9 * m.base.wood, 'fully fed');
+  near(c.tiles['5,1'].out.wood, (1 + sim.WOOD_FED) * m.tiles['5,1'].out.wood, 1e-12, 'per camp'); near(c.campUsed, c.campWanted, 1e-12);
+  near(c.base.food, m.base.food - c.campUsed, 1e-6, 'what they eat leaves the food income'); assert.strictEqual(c.base.gold, m.base.gold, 'the trades are as fed as before');
+  // Partly fed: some Farms, short of the camps' need once the Market has eaten.
+  trades(sim, [['1,1', 'market'], ['5,1', 'lumber'], ['7,1', 'lumber']]); c = feedUntil(sim, c => c.campSupply > 0.05 && c.campSupply < 0.95); m = twin(sim, old); assert.ok(c.campSupply > 0.05 && c.campSupply < 0.95, 'partly fed: ' + c.campSupply);
+  near(c.campUsed, c.surplus - c.foodUsed, 1e-9, 'the camps get what the trades leave'); near(c.campSupply, c.campUsed / c.campWanted, 1e-12);
+  near(c.base.wood, m.base.wood * (1 + sim.WOOD_FED * c.campSupply), 1e-9 * m.base.wood, 'a straight line'); near(c.base.food, 0, 1e-9, 'all the spare food is eaten');
+  assert.strictEqual(c.supply, 1); assert.strictEqual(c.base.gold, m.base.gold);
+});
+
+test('woodcutters: need = WOOD_FOOD × level-1 wood × TRADE_NEED_GROWTH^(level-1) × realm bonus × staffing; adjacency and research raise wood, not need', sim => {
+  trades(sim, [['1,1', 'lumber']]); let c = restaff(sim);
+  near(c.campWanted, sim.WOOD_FOOD * sim.BUILDINGS.lumber.out.wood * c.mult, 1e-12, 'level 1'); near(c.tiles['1,1'].need, c.campWanted, 1e-12, 'the tile says its need');
+  const w1 = c.campWanted, out1 = c.tiles['1,1'].out.wood / (1 + sim.WOOD_FED * c.campSupply);
+  sim.state.run.levels.lumber = 3; c = restaff(sim); near(c.campWanted, w1 * sim.TRADE_NEED_GROWTH ** 2, 1e-9, 'level 3');
+  sim.state.run.levels.lumber = 1; sim.state.run.terrain[0][1] = 'forest'; sim.state.run.terrain[2][1] = 'forest'; sim.state.run.research.axes = 1; c = restaff(sim);
+  assert.ok(c.tiles['1,1'].adj > 0 && c.tiles['1,1'].out.wood / (1 + sim.WOOD_FED * c.campSupply) > 2 * out1, 'forest and Axes raise the wood'); near(c.campWanted, w1, 1e-12, 'but not the need');
+  sim.state.run.pop = sim.calc.need / 2; sim.setState(sim.state); near(sim.calc.campWanted, w1 * sim.calc.staff, 1e-12, 'half staffed, half the need');
+});
+
+test('woodcutters: who eats first, the trades (default) or the camps; either way only the spare food, and the setting flips back', sim => {
+  const old = mainSim();
+  assert.strictEqual(sim.state.meta.feedFirst, 'trades', 'trades first by default');
+  const seen = { short: 0, camps: 0, both: 0 };
+  const cases = { 'trades short': c => c.surplus < 0.5 * c.foodWanted, 'trades nearly fed': c => c.surplus > 0.5 * c.foodWanted && c.surplus < c.foodWanted,
+    'camps partly fed': c => c.surplus > c.foodWanted + 0.1 * c.campWanted && c.surplus < c.foodWanted + 0.9 * c.campWanted, 'plenty': c => c.surplus > 1.2 * (c.foodWanted + c.campWanted) };
+  for (const lo in cases) { // spare food against what the trades and camps want
+    trades(sim, [['1,1', 'market'], ['2,1', 'smith'], ['3,1', 'mine'], ['5,1', 'lumber'], ['7,1', 'lumber']]); sim.state.run.res.iron = 1e6;
+    const t = feedUntil(sim, cases[lo]), m = twin(sim, old);
+    seen.short += t.supply < 1; seen.camps += t.campSupply > 0 && t.campSupply < 1; seen.both += t.campSupply === 1;
+    assert.ok(sim.setFeedFirst('camps').ok); const c = sim.calc; assert.strictEqual(sim.state.meta.feedFirst, 'camps');
+    assert.strictEqual(t.base.gold, m.base.gold, lo + ': trades first, gold as before'); assert.ok(t.base.wood >= m.base.wood, 'and at least as much wood');
+    near(t.foodUsed, Math.min(t.surplus, t.foodWanted), 1e-12); near(t.campUsed, Math.min(t.surplus - t.foodUsed, t.campWanted), 1e-9);
+    near(c.campUsed, Math.min(c.surplus, c.campWanted), 1e-12, 'camps first: they take what they need'); near(c.foodUsed, Math.min(c.surplus - c.campUsed, c.foodWanted), 1e-9, 'the trades what is left');
+    assert.ok(c.base.gold <= t.base.gold + 1e-9 && c.base.wood >= t.base.wood - 1e-9, 'camps first trades gold for wood');
+    for (const x of [t, c]) { assert.ok(campsOk(x)); assert.ok(x.foodUsed + x.campUsed <= x.surplus + 1e-9, 'only the spare food'); assert.ok(x.base.food >= 0, 'food income never below zero'); }
+    assert.ok(c.fed >= sim.TRADE_FLOOR - 1e-12, 'the trades keep their floor');
+    assert.ok(sim.setFeedFirst('trades').ok); assert.strictEqual(sim.calc.base.gold, t.base.gold, 'flipped back, the gold is as it was'); }
+  assert.ok(seen.short && seen.camps && seen.both, 'every case was met: ' + JSON.stringify(seen));
+  for (const bad of ['', 'Camps', 'x', undefined, null, 1]) { assert.ok(!sim.setFeedFirst(bad).ok, 'rejects ' + bad); assert.strictEqual(sim.state.meta.feedFirst, 'trades'); }
+  assert.ok(sim.setFeedFirst('trades').ok && !sim.setFeedFirst('trades').msg, 'choosing what is already chosen says nothing');
+});
+
+test('woodcutters never touch the store or starve a town: random towns, long absences, both settings', sim => {
+  const rnd = sim.mulberry(11), ids = ['cottage', 'farm', 'lumber', 'lumber', 'market', 'mill', 'smith', 'mine', 'guild', 'tavern'], old = mainSim();
+  for (let n = 0; n < 24; n++) {
+    const free = field(sim), run = sim.state.run; run.res = { gold: 0, food: 50 + rnd() * 5000, wood: 0, stone: 0, iron: 0 }; sim.state.meta.feedFirst = n % 2 ? 'camps' : 'trades';
+    for (let i = 0; i < 30; i++) run.tiles[free[(rnd() * free.length) | 0]] = { kind: 'building', id: ids[(rnd() * ids.length) | 0] };
+    for (const id of sim.BUILD_ORDER) run.levels[id] = 1 + ((rnd() * 4) | 0);
+    sim.setState(sim.state); run.pop = Math.min(sim.calc.cap, 5 + rnd() * 300); sim.setState(sim.state);
+    const feeds = sim.calc.foodMade >= sim.calc.eaten;
+    for (let h = 0; h < 5; h++) { sim.creditAway(4 * 3600 + rnd() * 20 * 3600); sim.setState(sim.state); const c = sim.calc;
+      assert.ok(finite(c) && campsOk(c), 'finite numbers');
+      assert.ok(c.foodUsed + c.campUsed <= Math.max(0, c.foodMade - c.eaten) + 1e-9, 'trades and camps eat only the surplus');
+      if (c.foodMade >= c.eaten) assert.ok(c.base.food >= 0, 'food income not negative because of them');
+      if (run.starving) { assert.strictEqual(c.campUsed, 0, 'a starving town has no spare food'); const m = twin(sim, old); near(c.rates.wood, m.rates.wood, 1e-9 * (1 + m.rates.wood), 'starving: wood as before'); }
+      const m = twin(sim, old); assert.ok(c.base.wood >= m.base.wood - 1e-9 && c.foodMade === m.foodMade && c.eaten === m.eaten, 'never less wood, the same food made and eaten');
+      if (sim.state.meta.feedFirst === 'trades') assert.strictEqual(c.base.gold, m.base.gold, 'trades first: the same gold');
+      if (feeds) assert.ok(!run.starving, 'town ' + n + ' starves'); }
+    // An empty store changes nothing.
+    const c0 = sim.calc; run.res.food = 0; sim.setState(sim.state); assert.strictEqual(sim.calc.campUsed, c0.campUsed, 'the store plays no part');
+  }
+});
+
+test('woodcutters: population grows as before, and foodRateAt is what the farms leave before anyone eats', sim => {
+  const old = mainSim();
+  for (const who of ['trades', 'camps']) {
+    trades(sim, [['1,1', 'lumber'], ['2,1', 'lumber'], ['3,1', 'market']], 0); manyFarms(sim, 4); const run = sim.state.run; sim.state.meta.feedFirst = who;
+    for (let i = 0; i < 12; i++) run.tiles[i + ',9'] = { kind: 'building', id: 'cottage' }; run.pop = 20; sim.setState(sim.state);
+    const o = old; o.setState(JSON.parse(sim.serialize()));
+    for (let t = 0; t < 40; t++) { sim.advance(30); o.advance(30); }
+    near(sim.state.run.pop, o.state.run.pop, 1e-9, who + ' first: villagers move in as before');
+    { const keep = sim.state.run.pop; sim.state.run.pop = sim.calc.cap; const full = sim.compute(); sim.state.run.pop = keep; near(sim.foodRateAt(sim.calc.cap), full.foodMade - full.eaten, 1e-9, 'foodRateAt reads before the eaters'); }
+  }
+});
+
+test('woodcutters: the setting survives a save, a load and an abdication; old and damaged saves feed the trades first; old towns with a camp are told once', sim => {
+  town(sim, 3); assert.ok(sim.setFeedFirst('camps').ok);
+  let back = sim.sanitizeSave(JSON.parse(sim.serialize()), 1000); assert.strictEqual(back.state.meta.feedFirst, 'camps', 'round trip'); assert.strictEqual(back.notes.length, 0);
+  assert.strictEqual(JSON.stringify(back.state), sim.serialize());
+  for (const bad of [undefined, 'Camps', '<b>', 1, null, {}]) { const raw = JSON.parse(sim.serialize()); if (bad === undefined) delete raw.meta.feedFirst; else raw.meta.feedFirst = bad;
+    assert.strictEqual(sim.sanitizeSave(raw, 1000).state.meta.feedFirst, 'trades', 'read as trades first: ' + JSON.stringify(bad)); }
+  const v8 = JSON.parse(sim.serialize()); v8.v = 8; delete v8.meta.feedFirst; const out = sim.sanitizeSave(v8, 1000), wood = n => /Lumber Camps now eat/.test(n) && /feed the Woodcutters first/.test(n) && /food store is untouched/.test(n);
+  assert.strictEqual(out.state.v, 9); assert.strictEqual(out.state.meta.feedFirst, 'trades', 'a version-8 save feeds the trades first');
+  assert.strictEqual(out.notes.filter(wood).length, 1, 'and its town, with a camp, is told once: ' + out.notes.join('|')); assert.strictEqual(out.notes.length, 1);
+  sim.setState(out.state); assert.strictEqual(sim.sanitizeSave(JSON.parse(sim.serialize()), 1000).notes.length, 0, 'saved again, nothing more to say');
+  const noCamp = JSON.parse(JSON.stringify(v8)); for (const k in noCamp.run.tiles) if (noCamp.run.tiles[k].id === 'lumber') delete noCamp.run.tiles[k];
+  assert.strictEqual(sim.sanitizeSave(noCamp, 1000).notes.length, 0, 'a town with no camp has nothing to be told');
+  sim.startNewGame(0); assert.strictEqual(sim.sanitizeSave(JSON.parse(sim.serialize()), 1000).notes.length, 0, 'a fresh game never shows it');
+  // Abdication keeps it: it is a town setting in meta.
+  town(sim, 4); sim.setFeedFirst('camps'); sim.state.run.gold = 1e12; assert.ok(sim.canPrestige()); assert.ok(sim.prestige().ok);
+  assert.strictEqual(sim.state.meta.feedFirst, 'camps', 'kept through an abdication');
+});
+
+test('woodcutters: previews count the wood a Farm or Mill brings through the camps, and leave the town as it was', sim => {
+  trades(sim, [['1,1', 'lumber'], ['3,1', 'lumber']], 0); const run = sim.state.run; // only the hall's foragers feed them
+  const before = JSON.stringify(plain(run.tiles)), c0 = sim.compute({ staff: sim.calc.staff });
+  assert.ok(c0.campSupply < 1, 'the camps are short');
+  for (const id of ['farm', 'mill']) { const a = sim.afterBuild(id); assert.ok(a.base.wood > c0.base.wood, 'a ' + id + ' adds wood through the camps'); assert.strictEqual(JSON.stringify(plain(run.tiles)), before); }
+  const camp = sim.afterBuild('lumber'); assert.ok(camp.campWanted > c0.campWanted && camp.base.wood > c0.base.wood, 'a new camp wants food and makes wood');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -17,6 +17,7 @@
 // No dependencies: node tests/balance.test.js
 const assert = require('assert');
 const { runAll, median } = require('./bot');
+const sim0fmt = require('./harness').loadSim().fmt;
 const MAPS = [11, 22, 33, 44, 55, 66];
 const LATER_REIGN_HOURS = 24; // a later reign (or its last hall) in under a day would be too fast: Jordan, 24 Nov 2026 (target)
 const LATER_REIGN_FLOOR = 16;  // under this a reign fails the run (the pacing doc's floor)
@@ -31,6 +32,10 @@ for (const seed of MAPS) for (const taps of [0, 3]) jobs.push({ kind: 'taps', se
 for (const seed of [11, 33]) jobs.push({ kind: 'simple', seed, opts: { hours: 72, checkins: 5, buyer: 'simple' } });
 for (const seed of MAPS12) jobs.push({ kind: 'royal', seed, opts: { hours: 72, checkins: 5, crowns: 30 } });
 for (const seed of MAPS12) jobs.push({ kind: 'imperial', seed, opts: { hours: 72, checkins: 5, crowns: 75 } });
+// The woodcutters (Lumber Camps eat spare food): the first reign again with camps that want no food (the rules before
+// they ate, to measure against) and with the spare food going first to the camps. The runs above keep the default, trades first.
+for (const seed of MAPS) jobs.push({ kind: 'nocamps', seed, opts: { hours: 72, checkins: 5, patch: { WOOD_FOOD: 0 } } });
+for (const seed of MAPS) jobs.push({ kind: 'campsfirst', seed, opts: { hours: 72, checkins: 5, feedFirst: 'camps' } });
 
 runAll(jobs).then(out => {
   const rows = out.map((r, i) => Object.assign(r, jobs[i]));
@@ -119,6 +124,24 @@ runAll(jobs).then(out => {
   gap('target: on every map a Guildhall touches at least two trades', () => assert.ok(first.every(r => Math.max(0, ...((r.econ20 || r.econPalace || {}).guilds || [])) >= 2), first.map(r => r.seed + ': ' + ((r.econ20 || r.econPalace || {}).guilds || []).join(',')).join('; ')));
   gap('target: on every map a Tavern touches at least two trades', () => assert.ok(first.every(r => Math.max(0, ...((r.econ20 || r.econPalace || {}).taverns || [])) >= 2), first.map(r => r.seed + ': ' + ((r.econ20 || r.econPalace || {}).taverns || []).join(',')).join('; ')));
   gap('target: a second Guildhall is bought on some maps', () => assert.ok(first.some(r => ((r.econ20 || r.econPalace || {}).guilds || []).length >= 2), 'Guildhalls per map: ' + first.map(r => r.seed + ': ' + ((r.econ20 || r.econPalace || {}).guilds || []).length).join(', ')));
+
+  // ── The woodcutters: Lumber Camps eat spare food, trades first by default (see data.js, WOOD_FOOD). All targets, none required ──
+  { const set = k => first.map(r => k === 'first' ? r : rows.find(x => x.kind === k && x.seed === r.seed)), main = set('nocamps'), camps = set('campsfirst');
+    const wood = (r, hall) => r && r.econAt && r.econAt[hall] ? r.econAt[hall].wood : null, ratio = (a, b, hall) => wood(a, hall) !== null && wood(b, hall) > 0 ? wood(a, hall) / wood(b, hall) : null;
+    const campFed = r => { const v = r.visits.filter(v => v.reign === 0 && v.camps > 0 && v.campWanted > 0 && (r.palace === null || v.hour <= r.palace + 0.1)); return v.length ? mean(v.map(v => v.campSupply)) : null; };
+    const want = r => { const e = r.econAt && r.econAt.Castle; return e && e.surplus > 0 ? e.campWanted / e.surplus : null; };
+    const f1 = x => x === null ? '-' : x.toFixed(1), f2 = x => x === null ? '-' : x.toFixed(2);
+    console.log('     map  wood/s at Keep / Castle / Palace: before camps ate | trades first | woodcutters first; Palace (h) the same three; camps fed (mean to the Palace) trades first / woodcutters first; spare food the camps want at the Castle');
+    first.forEach((r, i) => console.log(`     ${String(r.seed).padStart(3)}  ${['Keep', 'Castle', 'Palace'].map(h => f1(wood(main[i], h))).join(' / ')} | ${['Keep', 'Castle', 'Palace'].map(h => f1(wood(r, h))).join(' / ')} | ${['Keep', 'Castle', 'Palace'].map(h => f1(wood(camps[i], h))).join(' / ')}; ${hrs([main[i].palace, r.palace, camps[i].palace])}; ${pc(campFed(r))} / ${pc(campFed(camps[i]))}; ${pc(want(r))}`));
+    for (const hall of ['Keep', 'Castle', 'Palace']) {
+      const t = first.map((r, i) => ratio(r, main[i], hall)), c = first.map((r, i) => ratio(camps[i], main[i], hall));
+      console.log(`     wood at the ${hall} against before the camps ate, median of six maps: trades first ×${f2(median(t))} (${t.map(f2).join(', ')}), woodcutters first ×${f2(median(c))} (${c.map(f2).join(', ')})`);
+      gap(`target: wood income at the ${hall} 1.5 to 2.5 times what it was before the camps ate (median of six maps, trades first)`, () => within(median(t), 1.5, 2.5, 'median ratio, maps ' + t.map(f2).join(', '))); }
+    gap('target: at the Castle the camps want 25-40% of the spare food, so the setting is a real choice (median of six maps, trades first)', () => within(median(first.map(want)), 0.25, 0.4, 'median share, maps ' + first.map(r => pc(want(r))).join(', ')));
+    { const a = first.map(campFed), b = camps.map(campFed);
+      console.log(`     camps fed on average to the Palace: trades first ${pc(mean(a.filter(x => x !== null)))} (${a.map(pc).join(', ')}), woodcutters first ${pc(mean(b.filter(x => x !== null)))} (${b.map(pc).join(', ')})`);
+      gap('target: woodcutters first feeds the camps better than trades first, on every map', () => assert.ok(a.every((x, i) => x !== null && b[i] !== null && b[i] > x), 'per map: ' + first.map((r, i) => `${r.seed}: ${pc(a[i])} to ${pc(b[i])}`).join(', '))); }
+    console.log(`     gold/s at the Palace, before the camps ate / trades first / woodcutters first: ${first.map((r, i) => `${r.seed}: ${[main[i], r, camps[i]].map(x => x.econPalace ? sim0fmt(x.econPalace.gold) : '-').join(' / ')}`).join('; ')}`); }
 
   // ── Later reigns: the halls past the Palace come about when 20 Crowns are on offer, so a reign that ends there raises them ──
   // A reign begun with 30 Crowns held opens the Royal Palace (level 6); one begun with 75 the Imperial Palace (level 7).

@@ -86,6 +86,12 @@ const SMITH_SHARE = 0.6;         // the most of the town's iron income all forge
 // (Guildhall); it grows TRADE_NEED_GROWTH times per kind level, and a forge eats only for the iron it works.
 // iron: the same for iron; with SMITH_SHARE it ties the forges to the Mines.
 const TRADES = { market: { food: 27 }, smith: { food: 1, iron: 0.11 }, guild: { food: 20 } }; // a forge already pays in iron, so it eats less per gold
+// Woodcutters (sim.js, compute). Lumber Camps eat spare food too, like the trades: never the store, and a camp's need
+// grows with its kind's level (TRADE_NEED_GROWTH), the realm bonus and staffing, never adjacency or research. Unfed, a
+// camp makes exactly its usual wood; fully fed, 1 + WOOD_FED times that, in a straight line between. Which group eats
+// first, the trades or the camps, is the player's setting (state.meta.feedFirst); the other gets what is left.
+const WOOD_FOOD = 6;              // a camp's food need per second at level 1 and full staff, per wood of its level-1 rate (3 raised one map's Castle a check-in early in the balance test)
+const WOOD_FED = 1;               // extra wood a fully fed camp makes, as a share of its usual wood
 // Upgrades are by kind: one upgrade raises every building of that kind, standing or still to be built. Prices
 // follow one rule (sim.js, "Prices"). A kind with n standing at level L has a worth
 //   worth(n, L) = cost × W(n) × U(L)
