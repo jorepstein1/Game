@@ -49,6 +49,7 @@ function play(seed, opts) {
   const STAMPS = ((opts && opts.stamps) || [10, 60, 180, 240, 360, 480]).filter(m => m <= HOURS * 60), NEED = POLICY.startsWith('crowns:') ? +POLICY.slice(7) : Infinity;
   const CYCLE = POLICY.startsWith('cycle:') ? POLICY.slice(6).split(':').map(Number) : null; // cycle:N:M = abdicate at N Crowns until minute M, then build up
   const GLUT = !(opts && opts.noGlut);
+  const SAW_FRESH = opts.sawFresh || 2, SAW_MIN = opts.sawMin || 1; // a first Sawmill goes where it touches SAW_FRESH Lumber Camps (any after the Castle has stood three check-ins), later ones SAW_MIN
   // Check-in play: an opening session played second by second, then the bot is away between check-ins. Time away is
   // credited through creditAway, as the game does on load, and each check-in buys what the policy allows at once.
   const SIMPLE = opts.buyer === 'greedy' ? Infinity : opts.buyer === 'simple' ? opts.share || 0.1 : 0; // see act()
@@ -88,7 +89,9 @@ function play(seed, opts) {
   const trade = t => t && t.kind === 'building' && (t.id === 'market' || t.id === 'smith');
   const guildSite = (x, y) => sim.neighbors(x, y).some(([a, b]) => { const k = a + ',' + b; return !run().tiles[k] && run().terrain[a][b] === 'plain' &&
     sim.neighbors(a, b).some(([c, d]) => !(c === x && d === y) && trade(run().tiles[c + ',' + d])); });
-  const bestPlot = (id, ps) => { let best = null, bs = -1; for (const [x, y] of ps) { const v = sim.adjBonus(id, x, y) + 0.3 * sim.givesTo(id, x, y) + (id === 'market' || id === 'smith' ? 0.3 * guildSite(x, y) : 0); if (v > bs) { bs = v; best = x + ',' + y; } } return best; };
+  // A Sawmill goes where it touches the most Lumber Camps, by water when that ties.
+  const bestPlot = (id, ps) => { let best = null, bs = -1; for (const [x, y] of ps) { const v = id === 'sawmill' ? sim.givesTo(id, x, y) + 0.1 * sim.byWater(x, y)
+    : sim.adjBonus(id, x, y) + 0.3 * sim.givesTo(id, x, y) + (id === 'market' || id === 'smith' ? 0.3 * guildSite(x, y) : 0); if (v > bs) { bs = v; best = x + ',' + y; } } return best; };
   function candidates() {
     const c = [], ps = plots(), hl = sim.hallLevel();
     if (ps.length) for (const id of sim.BUILD_ORDER) if (B[id].hall <= hl) c.push({ k: 'build', id, cost: sim.buildCost(id), food: !!(B[id].out && B[id].out.food), house: !!B[id].house, go: () => sim.build(bestPlot(id, ps), id) });
@@ -145,15 +148,19 @@ function play(seed, opts) {
         // the price of the hall that stands (never the price of one that is shut).
         const lim = 0.2 * sum(sim.TILE_KINDS.hall.upgradeCost({ level: goal ? sim.hallLevel() : Math.max(1, sim.hallLevel() - 1) })), want = {};
         for (const a of c) if (a.k === 'hall' || a.k === 'expand' || a.k === 'research' || sum(a.cost) <= lim) for (const r in a.cost) want[r] = Math.max(want[r] || 0, a.cost[r]);
-        const glut = a => GLUT && (a.k === 'up' || a.k === 'build') && B[a.id] && B[a.id].out && sim.count(a.id) > 0 && Object.keys(B[a.id].out).every(r => r !== 'gold' && r !== 'food' && run().res[r] > 5 * (want[r] || 0) + 1000);
+        // A building that makes nothing itself but boosts producers (the Sawmill) counts as a producer of what they make.
+        const makes = id => B[id].out ? Object.keys(B[id].out) : [...new Set(sim.BUILD_ORDER.filter(o => B[o].out && B[o].adj && B[o].adj.building && B[o].adj.building[id]).flatMap(o => Object.keys(B[o].out)))];
+        const glut = a => GLUT && (a.k === 'up' || a.k === 'build') && B[a.id] && sim.count(a.id) > 0 && makes(a.id).length && makes(a.id).every(r => r !== 'gold' && r !== 'food' && run().res[r] > 5 * (want[r] || 0) + 1000);
         c = c.filter(a => !glut(a));
         // Food is bought here for the gold it brings through the Markets (see gain); new Farms and Mills only while
         // they hold under a fifth of the plots, which the town also needs for homes and trades.
         c = c.filter(a => (a.food && a.k === 'build' ? nf < 0.22 * nt : true) && !(a.house && roomy) && !(a.k === 'build' && sim.count(a.id) > 0 && few));
       }
       // A Guildhall only goes where it boosts a trade: the first is a new kind worth having once it can touch two.
-      const touches = a => { const key = bestPlot('guild', plots()); return key ? sim.givesTo('guild', ...key.split(',').map(Number)) : 0; };
-      c = c.filter(a => sim.canAfford(a.cost) && !(a.k === 'build' && a.id === 'guild' && !touches(a))).sort((a, b) => sum(a.cost) - sum(b.cost));
+      // A Sawmill only where it touches a Lumber Camp.
+      const touches = a => { const key = bestPlot(a.id, plots()); return key ? sim.givesTo(a.id, ...key.split(',').map(Number)) : 0; };
+      const sawOk = a => touches(a) >= (sim.count('sawmill') || castleAged() ? SAW_MIN : SAW_FRESH);
+      c = c.filter(a => sim.canAfford(a.cost) && !(a.k === 'build' && ((a.id === 'guild' && !touches(a)) || (a.id === 'sawmill' && !sawOk(a))))).sort((a, b) => sum(a.cost) - sum(b.cost));
       if (!c.length) return bought;
       let pick = c[0];
       if (!hungry && !foodBound && !cramped) {
@@ -215,7 +222,7 @@ function play(seed, opts) {
           let best = 1 / 0; pick = null;
           for (const a of c) { // c is cheapest first, so ties go to the cheapest
             if (a.k === 'hall') continue;
-            const w = waitAfter(a), fresh = (a.k === 'build' && sim.count(a.id) === 0 && (a.id !== 'guild' || touches(a) >= 2 || (touches(a) >= 1 && castleAged()))) || a.k === 'clearGuild', slack = a.k === 'expand' || a.k === 'clear' || fresh ? 1.25 : 1.03;
+            const w = waitAfter(a), fresh = (a.k === 'build' && sim.count(a.id) === 0 && (a.id !== 'guild' || touches(a) >= 2 || (touches(a) >= 1 && castleAged())) && (a.id !== 'sawmill' || sawOk(a))) || a.k === 'clearGuild', slack = a.k === 'expand' || a.k === 'clear' || fresh ? 1.25 : 1.03;
             let score = w < eta ? w / eta : w === eta || (eta === 1 / 0) || w <= eta * slack ? 1 + 1e-12 * Math.min(own(a), 1e9) : 1 / 0;
             if ((fresh || (a.k === 'expand' && full)) && score < 1 / 0) score = -1;
             if (catchUp(a) && w <= eta) score = -2; // the catch-up charter, when it does not delay the hall
@@ -262,9 +269,10 @@ function play(seed, opts) {
     const touching = (id, ids) => Object.keys(R.tiles).filter(k => R.tiles[k].id === id).map(k => { const [x, y] = k.split(',').map(Number);
       return sim.neighbors(x, y).filter(([a, b]) => { const n = R.tiles[a + ',' + b]; return n && ids.includes(n.id); }).length; });
     const guilds = touching('guild', ['market', 'smith']), taverns = touching('tavern', ['market', 'smith', 'guild']);
+    const saws = Object.keys(R.tiles).filter(k => R.tiles[k].id === 'sawmill').map(k => { const [x, y] = k.split(',').map(Number); return { camps: sim.givesTo('sawmill', x, y), water: sim.byWater(x, y) }; }); // the camps each Sawmill touches, and whether it is by water
     return { shares, gold: C.base.gold, fill: C.supply, run: C.smithRun, trades: sim.count('market') + sim.count('smith') + sim.count('guild'), markets: sim.count('market'), smiths: sim.count('smith'), taverns, store: C.eaten > 0 ? R.res.food / C.eaten : 0, foodMade: C.foodMade, eaten: C.eaten,
       sold: C.foodUsed, wanted: C.foodWanted, ironMade: C.ironMade, ironUsed: C.ironUsed, ironStock: R.res.iron, guilds,
-      wood: C.base.wood, surplus: C.surplus, camps: sim.count('lumber'), campSupply: C.campSupply, campWanted: C.campWanted, campUsed: C.campUsed }; }; // the woodcutters: how well the camps are fed
+      wood: C.base.wood, saws, surplus: C.surplus, camps: sim.count('lumber'), campSupply: C.campSupply, campWanted: C.campWanted, campUsed: C.campUsed }; }; // the woodcutters: how well the camps are fed
   let t = 0, si = 0, hall = 1, runStart = 0, tapDebt = 0, econDue = null; // econDue: a hall whose economy is taken again at the end of the check-in that raised it
   // A new hall level, noted the moment it is raised (the town as it stands then, before the rest of that check-in's purchases).
   function noteHall() {

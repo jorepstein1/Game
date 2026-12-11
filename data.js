@@ -95,6 +95,11 @@ const TRADES = { market: { food: 27 }, smith: { food: 1, iron: 0.11 }, guild: { 
 const WOOD_FOOD = 4.5;            // a camp's food need per second at level 1 and full staff, per wood of its level-1 rate (with WOOD_SHARE, 4 to 4.75 keep every hall in its window; 3.75 and 5 raise map 110's Castle a check-in early)
 const WOOD_FED = 1;               // extra wood a fully fed camp makes, as a share of its usual wood
 const WOOD_SHARE = 0.75;          // the most of the spare food reaching them that the camps may eat; the rest stays food income
+// The Sawmill (sim.js, adjBonus). It makes nothing itself: every Lumber Camp beside it gets lumber.adj.building.sawmill
+// times √(Sawmill level) more wood, and 1 + SAWMILL_WATER times that when the Sawmill touches water (a log pond). It is
+// adjacency, so it raises a camp's wood and never its food need. It costs stone, not wood, on purpose: the fix for a
+// lumber shortage should not be gated by lumber.
+const SAWMILL_WATER = 0.5;        // a Sawmill with any water neighbour gives 1.5 times its boost
 // Upgrades are by kind: one upgrade raises every building of that kind, standing or still to be built. Prices
 // follow one rule (sim.js, "Prices"). A kind with n standing at level L has a worth
 //   worth(n, L) = cost × W(n) × U(L)
@@ -141,11 +146,14 @@ const BUILDINGS = {
   cottage: { name: 'Cottage', icon: '🏠', hall: 1, cost: { gold: 5, wood: 10 }, house: 5, linear: true, growth: 2, upgradeGrowth: LINEAR_UPGRADE_GROWTH, late: { from: 6, growth: 5 }, out: { gold: 0.4 },
     desc: 'Houses villagers, who pay a modest tax.' },
   lumber: { name: 'Lumber Camp', icon: '🪓', hall: 1, cost: { gold: 20, wood: 5 }, work: 2, growth: 3, upgradeGrowth: 18, lift: 10, late: { from: 4, growth: 8 }, out: { wood: 0.8 },
-    adj: { terrain: { forest: 0.5 } }, desc: 'Fells timber. Wants forest nearby. Spare food makes it cut more.' },
+    adj: { terrain: { forest: 0.5 }, building: { sawmill: 0.5 } }, desc: 'Fells timber. Wants forest nearby. Spare food makes it cut more.' },
   farm: { name: 'Farm', icon: '🌾', hall: 1, cost: { gold: 10, wood: 15 }, work: 2, linear: true, growth: 2.5, upgradeGrowth: 8, late: { from: 5, growth: 6 }, out: { food: 1.5 },
     adj: { terrain: { water: 0.5 }, building: { mill: 0.5 } }, desc: 'Feeds the town and its trades. Likes water and a Mill.' },
   quarry: { name: 'Quarry', icon: '⛏️', hall: 1, cost: { gold: 120, wood: 80 }, work: 3, growth: 3, upgradeGrowth: 18, lift: 10, late: { from: 4, growth: 8 }, out: { stone: 0.5 },
     adj: { terrain: { hill: 0.5 } }, desc: 'Cuts stone. Wants hills nearby.' },
+  // water: the giver's boost to its neighbours is 1 + this times as big while it touches water (adjacency, sim.js).
+  sawmill: { name: 'Sawmill', icon: '🪚', hall: 2, cost: { gold: 2e4, stone: 8e3 }, work: 2, growth: 3, upgradeGrowth: 4, water: SAWMILL_WATER,
+    desc: 'Makes nothing itself: every Lumber Camp beside it works faster, more so by water.' },
   market: { name: 'Market', icon: '🏪', hall: 2, cost: { gold: 6e4, wood: 3e4 }, work: 3, growth: 2, upgradeGrowth: 5, out: { gold: 2.5 },
     adj: { building: { cottage: 0.2, guild: 1 } }, desc: 'Turns spare food into gold. Likes Cottages beside it.' },
   mill: { name: 'Mill', icon: '🎡', hall: 2, cost: { gold: 6e4, wood: 9e4 }, work: 2, linear: true, growth: 3, upgradeGrowth: 4, out: { food: 3 },
@@ -161,7 +169,7 @@ const BUILDINGS = {
   guild: { name: 'Guildhall', icon: '🏦', hall: 4, cost: { gold: 6e5, wood: 1.5e5, iron: 1e4 }, work: 5, growth: 2, upgradeGrowth: 4,
     desc: 'Eats food and boosts the Markets and Blacksmiths beside it.' },
 };
-const BUILD_ORDER = ['cottage', 'lumber', 'farm', 'quarry', 'market', 'mill', 'tavern', 'mine', 'smith', 'church', 'guild'];
+const BUILD_ORDER = ['cottage', 'lumber', 'farm', 'quarry', 'sawmill', 'market', 'mill', 'tavern', 'mine', 'smith', 'church', 'guild'];
 
 // Research. mult: production multiplier per building id.
 // fx: other effects, read through researchFx(): clearCost (×), offlineHours (max). keep: survives abdication.
@@ -229,6 +237,7 @@ const DECREES = [
   { id: 'town', title: 'A Proper Town', desc: 'Reach a population of 150.', progress: () => [state.run.pop, 150], reward: { gold: 3000 } },
   { id: 'keep', title: 'Stronghold', desc: 'Raise a Keep.', done: () => hallLevel() >= 3, reward: { stone: 20000 } },
   { id: 'deep', title: 'Into the Deep', desc: 'Build a Mine.', done: () => count('mine') >= 1, reward: { gold: 20000 } },
+  { id: 'sawdust', title: 'Sawdust', desc: 'Build a Sawmill beside a Lumber Camp. Every camp beside it cuts more wood, and more still if the Sawmill touches water.', done: () => hasPair('sawmill', 'lumber'), reward: { stone: 5000 } },
   { id: 'anvil', title: 'Hammer and Anvil', desc: 'Build a Blacksmith. It turns part of your iron income into gold; Mines keep it busy, and Farms keep it fed.', done: () => count('smith') >= 1, reward: { iron: 1000 } },
   { id: 'bells', title: 'Bells at Dawn', desc: 'Build a Church.', done: () => count('church') >= 1, reward: { gold: 1e5 } },
   { id: 'treasury', title: 'Royal Treasury', desc: 'Earn 500 gold per second.', progress: () => [calc.base.gold, 500], reward: { gold: 5e5 } },
@@ -249,6 +258,9 @@ const DECREES = [
   { id: 'legend', title: 'Legend', desc: 'Hold 100 Crowns.', progress: () => [state.meta.crowns, 100], reward: { gold: 1e9 } },
 ];
 const DECREES_NEW_IN_V3 = ['coffers', 'veins', 'spires', 'marches', 'scholars', 'roads', 'riches']; // added with save version 3
+// Added later still (no save version needed: claimed decrees are saved by id, so a newer save simply finds it open).
+// Like the version-3 ones, a version-2 chain that had passed its place never counts it as claimed.
+const DECREES_NEW_LATER = ['sawdust']; // the Sawmill
 // Version-1 saves stored the decree as an index into this (the original) order.
 const LEGACY_DECREE_ORDER = ['roof', 'timber', 'bread', 'hamlet', 'land', 'bedrock', 'learned', 'manor', 'market', 'grist', 'builders',
   'horizons', 'town', 'keep', 'deep', 'anvil', 'bells', 'treasury', 'castle', 'dynasty', 'guild', 'palace', 'golden', 'legend'];

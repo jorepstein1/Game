@@ -745,6 +745,57 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
     ok(e8.length === 0, `${w}x${h} woodcutters: no console errors ` + JSON.stringify(e8));
     await cx.close();
   }
+  // --- the Sawmill: placing one marks the plots that touch camps (and water), the strip and the build card say the wood it
+  //     would add; its panel says what it boosts, by how much and whether by water; a camp's panel names the Sawmill's share
+  for (const [w, h] of [[360, 640], [360, 740], [390, 844], [1280, 800]]) {
+    const cx = await br.newContext({ viewport: { width: w, height: h }, hasTouch: w < 800, isMobile: w < 800, deviceScaleFactor: 2, reducedMotion: 'reduce' }), pg = await cx.newPage(), e10 = []; watch(pg, e10);
+    await pg.goto(URL); await pg.waitForFunction(() => typeof state === 'object' && document.querySelector('.tile')); await fresh(pg);
+    const got = await pg.evaluate(() => {
+      const run = state.run; run.terrain = run.terrain.map(c => c.map(() => 'plain')); run.exp = 1; run.tiles[HALL_KEY].level = 2; run.res = { gold: 1e7, food: 1e5, wood: 1e7, stone: 1e7, iron: 0 };
+      run.terrain[3][7] = 'water'; run.terrain[3][8] = 'water';
+      const put = (k, id) => { run.tiles[k] = { kind: 'building', id }; }; put('5,7', 'lumber'); put('4,8', 'lumber'); put('8,4', 'lumber'); put('7,7', 'farm'); put('7,5', 'cottage'); put('4,5', 'cottage');
+      calc = compute(); run.pop = calc.cap; ui.mapN = 0; calc = compute();
+      const T = e => e ? e.innerText.replace(/\s+/g, ' ').trim() : '', ins = document.getElementById('inspector'), phone = innerWidth < 800, out = {};
+      // Placing: badges, and the strip (or the panel beside the map) leads with the best plot.
+      ui.sel = { build: 'sawmill' }; ui.sheet = false; render();
+      const tile = k => document.querySelector(`.tile[data-id="${k}"]`);
+      out.badge = { wet: T(tile('4,7')), wetMark: !!tile('4,7').querySelector('.fd use[href="#sp-water"]'), dry: T(tile('5,8')), dryMark: !!tile('5,8').querySelector('.fd'), none: T(tile('9,9')) };
+      const lead = ins.querySelector('.lead'), lr = lead.getBoundingClientRect(), ir = ins.getBoundingClientRect();
+      out.lead = T(lead); out.leadWhole = lead.scrollHeight <= lead.clientHeight + 1 && lr.bottom <= ir.bottom + 1 && lr.right <= innerWidth;
+      const best = sawmillBest(); out.best = { wood: best.adds.wood, camps: best.camps, water: best.water };
+      // The build list: the card says what it adds; the phone bar holds every kind and scrolls sideways to the last.
+      ui.sel = {}; ui.tab = 'build'; ui.sheet = true; render(); const card = document.querySelector('#panel .card[data-id="sawmill"]');
+      out.card = T(card); out.cardAdds = card.querySelector('.adds') ? card.querySelector('.adds').innerHTML : ''; out.cardFits = card.scrollWidth <= card.clientWidth + 1;
+      out.order = [...document.querySelectorAll('#panel .card[data-act="pick"]')].map(c => c.dataset.id);
+      ui.sheet = false; render();
+      if (phone) { const row = document.getElementById('bbrow'), btns = [...row.querySelectorAll('.bb[data-act="pick"]')];
+        out.bar = { kinds: btns.map(b => b.dataset.id), scrolls: row.scrollWidth > row.clientWidth, docW: document.documentElement.scrollWidth };
+        row.scrollLeft = row.scrollWidth; const lastR = btns[btns.length - 1].getBoundingClientRect(), rr = row.getBoundingClientRect(); out.bar.lastIn = lastR.right <= rr.right + 1 && lastR.left >= rr.left - 1; row.scrollLeft = 0;
+        const sb = row.querySelector('.bb[data-id="sawmill"] small'); out.bar.label = sb.textContent; out.bar.labelWhole = sb.scrollWidth <= sb.clientWidth + 1; }
+      // Built by water: its panel; then a dry one.
+      build('4,7', 'sawmill'); calc = compute(); run.pop = calc.cap; calc = compute(); ui.sel = { tile: '4,7' }; render();
+      out.wet = { text: T(ins), fits: !phone || ins.scrollHeight <= ins.clientHeight + 1, docW: document.documentElement.scrollWidth };
+      const up = document.querySelector((phone ? '#buildbar' : '#inspector') + ' [data-act="upkind"]'); out.up = T(up.querySelector('.eff')); out.upInView = up.getBoundingClientRect().right <= innerWidth;
+      ui.sel = { tile: '5,7' }; render(); out.camp = T(ins);
+      run.terrain[3][7] = 'plain'; run.terrain[3][8] = 'plain'; calc = compute(); ui.sel = { tile: '4,7' }; render(); out.dry = T(ins);
+      delete run.tiles['5,7']; delete run.tiles['4,8']; calc = compute(); render(); out.idle = T(ins); out.idleUp = T(document.querySelector((phone ? '#buildbar' : '#inspector') + ' [data-act="upkind"] .eff'));
+      return out; });
+    await shot(pg, `sawmill-idle-${w}x${h}.png`);
+    const W = `${w}x${h}`;
+    ok(/^▲2$/.test(got.badge.wet) && got.badge.wetMark && /^▲2$/.test(got.badge.dry) && !got.badge.dryMark && got.badge.none === '', `${W}: placing a Sawmill marks the plots that touch camps with how many, and the ones by water ` + JSON.stringify(got.badge));
+    ok(got.best.camps === 2 && got.best.water && got.best.wood > 0 && new RegExp(`Sawmill — Best plot: \\+${got.best.wood.toFixed(1)}/s ?, beside 2 Lumber Camps, by water\\.`).test(got.lead) && got.leadWhole,
+      `${W}: the strip leads with the best plot, the wood it adds there and why, whole ` + JSON.stringify([got.lead, got.leadWhole, got.best]));
+    ok(/Makes nothing itself: every Lumber Camp beside it works faster, more so by water/.test(got.card) && /^adds <b>\+[\d.]+\/s<\/b> .*sp-wood/.test(got.cardAdds) && /20\.0K/.test(got.card) && /8\.00K/.test(got.card) && got.cardFits
+      && got.order.join() === 'cottage,lumber,farm,quarry,sawmill,market,mill,tavern', `${W}: the build card, after the Quarry, says its job, its gold and stone price and the wood it adds ` + JSON.stringify([got.card, got.cardAdds, got.order]));
+    if (w < 800) ok(got.bar.kinds.join() === got.order.join() && got.bar.scrolls && got.bar.lastIn && got.bar.docW <= w && got.bar.label === 'Sawmill' && got.bar.labelWhole, `${W}: the phone's build bar holds every kind, scrolls sideways to the last, and the page does not ` + JSON.stringify(got.bar));
+    ok(/Boosting 2 Lumber Camps: \+[\d.]+\/s/.test(got.wet.text) && (w < 800 ? /By water: \+75% to each camp/ : /By water: \+75% to each camp beside it/).test(got.wet.text) && got.wet.fits && got.wet.docW <= w, `${W}: a Sawmill by water says what it boosts and by how much (on a phone a word shorter, whole in the strip) ` + JSON.stringify(got.wet));
+    ok(/No water beside it: \+50%/.test(got.dry) && (w < 800 || /to each camp beside it \(\+75% by water\)/.test(got.dry)), `${W}: a dry one says so ` + JSON.stringify(got.dry));
+    ok(/^boost \+75% → \+106% · wood \+[\d.]+\/s/.test(got.up) && got.upInView, `${W}: its upgrade says the boost and the wood it adds ` + JSON.stringify(got.up));
+    ok(/Adjacency( bonus)?: \+75% \(Sawmill \+75%\)/.test(got.camp), `${W}: the camp beside it names the Sawmill's share of its bonus ` + JSON.stringify(got.camp));
+    ok(/Boosting nothing: build Lumber Camps beside it/.test(got.idle) && /^no effect yet: no Sawmill is beside a Lumber Camp/.test(got.idleUp), `${W}: a Sawmill beside no camp says so, and so does its upgrade ` + JSON.stringify([got.idle, got.idleUp]));
+    ok(e10.length === 0, `${W} sawmill: no console errors ` + JSON.stringify(e10));
+    await cx.close();
+  }
   // --- a version-8 save with a Lumber Camp: the welcome back says once that the camps eat and where the setting is
   { const cx = await br.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, reducedMotion: 'reduce' }), pg = await cx.newPage(), e9 = []; watch(pg, e9);
     await pg.goto(URL); await pg.waitForFunction(() => typeof state === 'object' && document.querySelector('.tile')); await fresh(pg);

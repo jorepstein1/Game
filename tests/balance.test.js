@@ -36,6 +36,10 @@ for (const seed of MAPS12) jobs.push({ kind: 'imperial', seed, opts: { hours: 72
 // they ate, to measure against) and with the spare food going first to the camps. The runs above keep the default, trades first.
 for (const seed of MAPS) jobs.push({ kind: 'nocamps', seed, opts: { hours: 72, checkins: 5, patch: { WOOD_FOOD: 0 } } });
 for (const seed of MAPS) jobs.push({ kind: 'campsfirst', seed, opts: { hours: 72, checkins: 5, feedFirst: 'camps' } });
+// The Sawmill: the first reign again with no Sawmill to build (and no Sawdust decree), to measure the wood it adds against.
+const NO_SAWMILL = 'BUILDINGS.sawmill.hall = 99; DECREES.splice(DECREES.findIndex(d => d.id === "sawdust"), 1)';
+for (const seed of MAPS) jobs.push({ kind: 'nosaw', seed, opts: { hours: 72, checkins: 5, patch: { $tweak: NO_SAWMILL } } });
+const KINDS = require('./harness').loadSim().BUILD_ORDER.length;
 
 runAll(jobs).then(out => {
   const rows = out.map((r, i) => Object.assign(r, jobs[i]));
@@ -67,7 +71,7 @@ runAll(jobs).then(out => {
     const who = `map ${r.seed}, first reign, five check-ins a day`;
     check(`${who}: 20 Crowns on offer within 16 hours after the Palace`, () => within(r.crowns20, r.palace, r.palace + 16, '20 Crowns (h)'));
     check(`${who}: the opening session makes 10-20 purchases and raises the Manor at 15-25 minutes`, () => { within(r.opening.bought, 10, 20, 'opening purchases'); within(r.manorMin, 15, 25, 'Manor (minutes)'); });
-    check(`${who}: all 11 kinds of building and 25-45 buildings (a sanity floor) stand when the Palace is raised`, () => { within(r.palaceKinds, 11, 11, 'kinds built'); within(r.buildingsAt.Palace || null, 25, 45, 'buildings standing'); });
+    check(`${who}: all ${KINDS} kinds of building and 25-45 buildings (a sanity floor) stand when the Palace is raised`, () => { within(r.palaceKinds, KINDS, KINDS, 'kinds built'); within(r.buildingsAt.Palace || null, 25, 45, 'buildings standing'); });
     check(`${who}: nobody starves`, () => assert.ok(r.starvedHours <= 0.25 && r.lostPop < 1, `starving ${r.starvedHours.toFixed(1)}h, ${r.lostPop.toFixed(0)} villagers lost`));
   }
   check('first reign, median map: 20 Crowns about half a day after the Palace (6-16 hours)', () => within(median(first.map(r => r.crowns20 - r.palace)), 6, 16, 'hours from the Palace to 20 Crowns, maps ' + hrs(first.map(r => r.crowns20 - r.palace))));
@@ -142,6 +146,18 @@ runAll(jobs).then(out => {
       console.log(`     camps fed on average to the Palace: trades first ${pc(mean(a.filter(x => x !== null)))} (${a.map(pc).join(', ')}), woodcutters first ${pc(mean(b.filter(x => x !== null)))} (${b.map(pc).join(', ')})`);
       gap('target: woodcutters first feeds the camps better than trades first, on every map', () => assert.ok(a.every((x, i) => x !== null && b[i] !== null && b[i] > x), 'per map: ' + first.map((r, i) => `${r.seed}: ${pc(a[i])} to ${pc(b[i])}`).join(', '))); }
     console.log(`     gold/s at the Palace, before the camps ate / trades first / woodcutters first: ${first.map((r, i) => `${r.seed}: ${[main[i], r, camps[i]].map(x => x.econPalace ? sim0fmt(x.econPalace.gold) : '-').join(' / ')}`).join('; ')}`); }
+
+  // ── The Sawmill: where the bot puts it, and the wood it adds against the same reign with no Sawmill. All targets, none required ──
+  { const none = first.map(r => rows.find(x => x.kind === 'nosaw' && x.seed === r.seed)), wood = (r, hall) => r && r.econAt && r.econAt[hall] ? r.econAt[hall].wood : null;
+    const saws = r => (r.econPalace && r.econPalace.saws) || [], f1 = x => x === null ? '-' : x.toFixed(1), f2 = x => x === null ? '-' : x.toFixed(2);
+    console.log('     map  Sawmills at the Palace (Lumber Camps each touches, w = by water); first Sawmill (h); wood/s at Keep / Castle / Palace: no Sawmill | with; Palace (h) no Sawmill / with');
+    first.forEach((r, i) => { const f = r.firsts.find(x => x.what === 'sawmill');
+      console.log(`     ${String(r.seed).padStart(3)}  ${saws(r).map(s => s.camps + (s.water ? 'w' : '')).join(', ') || 'none'}; ${f ? f.t : '-'}; ${['Keep', 'Castle', 'Palace'].map(h => f1(wood(none[i], h))).join(' / ')} | ${['Keep', 'Castle', 'Palace'].map(h => f1(wood(r, h))).join(' / ')}; ${hrs([none[i].palace, r.palace]).replace(', ', ' / ')}`); });
+    gap('target: every Sawmill standing at the Palace touches at least two Lumber Camps, on every map', () => assert.ok(first.every(r => saws(r).length && saws(r).every(s => s.camps >= 2)),
+      first.map(r => `${r.seed}: ${saws(r).map(s => s.camps + (s.water ? 'w' : '')).join(',') || 'none'}`).join('; ')));
+    for (const hall of ['Keep', 'Castle', 'Palace']) { const t = first.map((r, i) => wood(r, hall) !== null && wood(none[i], hall) > 0 ? wood(r, hall) / wood(none[i], hall) : null);
+      console.log(`     wood at the ${hall} against no Sawmill, median of six maps: ×${f2(median(t))} (${t.map(f2).join(', ')})`);
+      if (hall !== 'Keep') gap(`target: wood income at the ${hall} higher with the Sawmill than without (median of six maps)`, () => assert.ok(median(t) > 1.05, 'median ratio ×' + f2(median(t)) + ', maps ' + t.map(f2).join(', '))); } }
 
   // ── Later reigns: the halls past the Palace come about when 20 Crowns are on offer, so a reign that ends there raises them ──
   // A reign begun with 30 Crowns held opens the Royal Palace (level 6); one begun with 75 the Imperial Palace (level 7).

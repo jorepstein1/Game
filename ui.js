@@ -82,7 +82,8 @@ const fedLinked = id => TRADES[id] || id === 'lumber' || (TRADE_LINKED.includes(
 function diffAdds(after) { const before = compute({ staff: calc.staff }), a = {};
   for (const r in before.base) { const d = after.base[r] - before.base[r]; if (Math.abs(d) > 1e-9) a[r] = d; } return a; }
 function buildAdds(id) { const d = BUILDINGS[id], a = {}, L = kindLevel(id), st = d.work ? staffAfter(d.work * L) : 1;
-  if (id === 'tavern') return anyTrade() ? tavernBest() : a;
+  if (id === 'tavern') return anyTrade() ? bestPlotAdds('tavern', 'gold') : a;
+  if (id === 'sawmill') { const o = sawmillBest().adds; for (const r in o) o[r] *= st; return o; }
   if (fedLinked(id)) { const o = diffAdds(afterBuild(id)); for (const r in o) o[r] *= st; return o; }
   if (d.glob) for (const r in calc.base) { if (calc.base[r] > 0) a[r] = calc.base[r] * d.glob * L; }
   else for (const r in d.out || {}) a[r] = d.out[r] * levelMultAt(id, L) * calc.mult * researchMult(id) * (d.out.food ? repBonus('food') : 1) * st;
@@ -97,12 +98,32 @@ function feedAddsHTML(id) {
   const list = o => Object.keys(o).map(r => `<b>${fmtRate(o[r])}</b> ${RESOURCES[r].icon}`).join(' ');
   return food > 1e-9 ? `<span class="adds">adds ${list({ food })}${who.length ? `<span class="via">; the ${who.join(' and ')} make ${list(made)} from it</span>` : ''}</span>` : '';
 }
-// A Tavern does something only beside trades: its card shows what it would add on the best open plot beside one.
-function tavernBest() { let best = {}; const r = mapRadius(), run = state.run;
+// A Tavern does something only beside trades, a Sawmill only beside Lumber Camps: the card shows what it would add
+// (of `res`) on the best open plot beside one. bestPlot also says where that is.
+function bestPlot(id, res) { let best = { adds: {}, key: null }; const r = mapRadius(), run = state.run;
   for (let x = MAP_MID - r; x <= MAP_MID + r; x++) for (let y = MAP_MID - r; y <= MAP_MID + r; y++) {
-    const k = x + ',' + y; if (run.tiles[k] || run.terrain[x][y] !== 'plain' || !givesTo('tavern', x, y)) continue;
-    const o = diffAdds(afterBuild('tavern', k)); if ((o.gold || 0) > (best.gold || 0)) best = o; }
+    const k = x + ',' + y; if (run.tiles[k] || run.terrain[x][y] !== 'plain' || !givesTo(id, x, y)) continue;
+    const o = diffAdds(afterBuild(id, k)); if ((o[res] || 0) > (best.adds[res] || 0)) best = { adds: o, key: k }; }
   return best; }
+const bestPlotAdds = (id, res) => bestPlot(id, res).adds;
+// The Sawmill's best plot: the wood it would add there, how many camps it would touch and whether it is by water.
+function sawmillBest() { const b = bestPlot('sawmill', 'wood'); if (!b.key) return { adds: {}, camps: 0, water: false };
+  const [x, y] = xy(b.key); return { adds: b.adds, camps: givesTo('sawmill', x, y), water: byWater(x, y) }; }
+// What a Sawmill gives each Lumber Camp beside it, at the kind's level, by water or not.
+const sawBoost = water => BUILDINGS.lumber.adj.building.sawmill * Math.sqrt(kindLevel('sawmill')) * (water ? 1 + SAWMILL_WATER : 1);
+const campsText = n => n + ' ' + (n === 1 ? 'Lumber Camp' : plural('lumber'));
+// The Sawmill's plot when placing one, in a line that fits two lines of a phone strip.
+function sawmillPick() { const b = sawmillBest();
+  if (!b.camps) return count('lumber') ? 'No open plot touches a Lumber Camp: clear land beside one, or build camps first.' : 'Build Lumber Camps first: it boosts the camps beside it.';
+  return `Best plot: <b>${fmtRate(b.adds.wood || 0)}</b> ${RESOURCES.wood.icon}, beside ${campsText(b.camps)}${b.water ? ', by water' : ''}. Plots marked ▲ touch camps.`; }
+// What a standing Sawmill does: the camps beside it, its boost, whether it is by water, and the wood it adds.
+function sawmillLines(key) { const [x, y] = xy(key), n = givesTo('sawmill', x, y), w = byWater(x, y), tiles = state.run.tiles, keep = tiles[key];
+  delete tiles[key]; const without = compute({ staff: calc.staff }); tiles[key] = keep; const wood = calc.base.wood - without.base.wood;
+  return [n ? `Boosting <b>${campsText(n)}</b>${wood >= 0.05 ? `: <b>${fmtRate(wood)}</b> ${RESOURCES.wood.icon}` : ''}` : 'Boosting nothing: build Lumber Camps beside it',
+    w ? `<span class="nw">By water: <b>${pct(sawBoost(true))}</b></span> <span class="nw">to each camp<span class="wide"> beside it</span></span>` : `<span class="nw">No water beside it: <b>${pct(sawBoost(false))}</b></span><span class="wide"> to each camp beside it (${pct(sawBoost(true))} by water)</span>`]; }
+// The Sawmills that touch a camp (upgrading them is what counts): none, or whether every one of them is by water.
+const sawmillsAtWork = () => Object.keys(state.run.tiles).filter(k => { const t = state.run.tiles[k]; return t.kind === 'building' && t.id === 'sawmill' && givesTo('sawmill', ...xy(k)) > 0; });
+const sawmillsIdle = () => !sawmillsAtWork().length;
 // Names of a kind in the plural, for "Upgrade all Farms", "Quarries", "Churches".
 const plural = id => { const n = BUILDINGS[id].name; return /y$/.test(n) ? n.slice(0, -1) + 'ies' : /(ch|sh|s|x)$/.test(n) ? n + 'es' : n + 's'; };
 const tileLevel = t => t.kind === 'hall' ? t.level : kindLevel(t.id);
@@ -119,6 +140,7 @@ function kindUpgradeText(id, fx) {
   else if (TRADES[id] && fx.starved && !(id === 'guild' && guildsIdle())) parts.push('gold ' + fmtRate(fx.gold)); // short of food: the trades' true gain, which can be a loss
   else if (id === 'tavern') { const L = kindLevel(id);
     parts.push(tavernsIdle() ? 'no effect yet: no Tavern is beside a trade' : 'food saving ' + tavernCut(L) + ' → ' + tavernCut(L + 1) + (fx.gold > 0.05 ? ' · gold ' + fmtRate(fx.gold) : '')); }
+  else if (id === 'sawmill') parts.push(sawmillsIdle() ? 'no effect yet: no Sawmill is beside a Lumber Camp' : (w => 'boost ' + pct(sawBoost(w)) + ' → ' + pct(sawBoost(w) * Math.sqrt((kindLevel(id) + 1) / kindLevel(id))))(sawmillsAtWork().every(k => byWater(...xy(k)))) + (fx.wood >= 0.05 ? ' · wood ' + fmtRate(fx.wood) : ''));
   else if (!d.out) { const b = BUILDINGS.market.adj.building[id] || 0, L = kindLevel(id); // the Guildhall
     parts.push(guildsIdle() ? 'no effect yet: no Guildhall is beside a Market or Blacksmith' : 'boost ' + pct(b * Math.sqrt(L)) + ' → ' + pct(b * Math.sqrt(L + 1))); }
   else if (id === 'lumber' && fx.campsShort) parts.push('wood ' + fmtRate(fx.wood)); // short of food after it: the camps' true gain, not ×3
@@ -295,6 +317,7 @@ function renderMap() {
       cls += ' can';
       const a = adjBonus(ui.sel.build, x, y), gv = givesTo(ui.sel.build, x, y), fedBy = !!TRADES[ui.sel.build] && neighbors(x, y).some(([p, q]) => { const n = run.tiles[p + ',' + q]; return n && n.kind === 'building' && n.id === 'tavern'; });
       if (a > 0) inner = `<span class="pv">${pct(a)}</span>`; else if (gv) inner = `<span class="pv">▲${gv}</span>`; if (fedBy) inner += `<span class="fd">▼${sprite('food', 'needs less food: a Tavern is beside it')}</span>`;
+      if (gv && BUILDINGS[ui.sel.build].water && byWater(x, y)) inner += `<span class="fd">${sprite('water', 'by water: a bigger boost')}</span>`; // a Sawmill by water gives more
     }
     if (ui.sel.tile === k) cls += ' sel';
     if (ui.popKey === k) cls += ' pop';
@@ -321,9 +344,9 @@ function buildingStats(id) {
   if (d.glob) h += `<p class="stat">All production <b>${pct(d.glob)}</b> · needs ${d.work} ${sprite('pop', 'villagers')}</p>`;
   const adj = d.adj || {};
   for (const a in adj.terrain || {}) h += `<p class="stat"><b>${pct(adj.terrain[a])}</b> per adjacent ${TERRAIN[a].name} ${TERRAIN[a].icon}</p>`;
-  for (const a in adj.building || {}) h += `<p class="stat"><b>${pct(adj.building[a])}</b> per adjacent ${BUILDINGS[a].name} ${BUILDINGS[a].icon} (per level)</p>`;
+  for (const a in adj.building || {}) h += `<p class="stat"><b>${pct(adj.building[a])}</b> per adjacent ${BUILDINGS[a].name} ${BUILDINGS[a].icon} (per level${BUILDINGS[a].water ? `; ${pct(adj.building[a] * (1 + BUILDINGS[a].water))} if it touches water` : ''})</p>`;
   if (id === 'tavern') h += `<p class="stat">Adjacent ${BUILD_ORDER.filter(o => TRADES[o]).map(o => plural(o) + ' ' + BUILDINGS[o].icon).join(', ')} need <b>${tavernCut(1)}</b> less food (more with its level)</p>`;
-  else for (const o of BUILD_ORDER) if (boosts(o, id)) h += `<p class="stat">Boosts adjacent ${plural(o)} ${BUILDINGS[o].icon} by <b>${pct(BUILDINGS[o].adj.building[id])}</b> per level</p>`;
+  else for (const o of BUILD_ORDER) if (boosts(o, id)) h += `<p class="stat">Boosts adjacent ${plural(o)} ${BUILDINGS[o].icon} by <b>${pct(BUILDINGS[o].adj.building[id])}</b> per level${d.water ? `, <b>${pct(BUILDINGS[o].adj.building[id] * (1 + d.water))}</b> if it touches water` : ''}</p>`;
   if (TRADES[id]) h += `<p class="stat">Eats spare food: <b>${fmt(TRADES[id].food * (d.out ? d.out.gold : 1) * Math.pow(TRADE_NEED_GROWTH, kindLevel(id) - 1) * calc.mult)} ${RESOURCES.food.icon}/s</b> at full staff${id === 'smith' ? ' and iron' : ''}</p>`;
   if (id === 'lumber') h += `<p class="stat">Eats spare food: <b>${fmt(WOOD_FOOD * d.out.wood * Math.pow(TRADE_NEED_GROWTH, kindLevel(id) - 1) * calc.mult)} ${RESOURCES.food.icon}/s</b> at full staff; fed, it makes up to <b>×${1 + WOOD_FED}</b> wood</p>`;
   return h;
@@ -338,7 +361,10 @@ function renderInspector() {
   if (sel.build) {
     const d = BUILDINGS[sel.build];
     // The lead line is all a phone shows while placing (the bottom bar already has the cost); the rest is desktop detail.
-    h = `<p class="lead"><b>${d.icon} ${d.name}</b> — ${d.desc}</p><div class="more">${buildingStats(sel.build)}<p class="muted">Tap an open plot to build. Badges on the map show the bonus each plot would give. Tap the building again (or press Esc) to cancel.</p></div>`;
+    // A Sawmill's lead line is where its best plot is and what it would add there; its description moves below.
+    h = sel.build === 'sawmill' ? `<p class="lead"><b>${d.icon} ${d.name}</b> — ${sawmillPick()}</p><div class="more"><p>${d.desc}</p>${buildingStats(sel.build)}`
+      : `<p class="lead"><b>${d.icon} ${d.name}</b> — ${d.desc}</p><div class="more">${buildingStats(sel.build)}`;
+    h += `<p class="muted">Tap an open plot to build. Badges on the map show the bonus each plot would give. Tap the building again (or press Esc) to cancel.</p></div>`;
   } else if (sel.tile && tileAt(sel.tile)) {
     const k = sel.tile, t = tileAt(k), kind = tileKind(t);
     if (t.kind === 'hall') {
@@ -368,7 +394,10 @@ function renderInspector() {
       if (t.id === 'smith') h += `<p class="stat"><span class="nw">Running at <b>${pctOf(info.run)}</b></span><span class="wide"> · ${forgeLine()}.${calc.smithRun < 0.995 ? ' More Mines would run them harder.' : ''}</span></p>`;
       if (t.id === 'tavern') h += `<p class="stat">${tavernLine(k)}</p>`;
       if (t.id === 'guild') h += `<p class="stat">${guildLine(k)}</p>`;
-      if (d.adj) h += `<p class="stat">Adjacency<span class="wide"> bonus</span>: <b>${pct(info.adj)}</b></p>`;
+      if (t.id === 'sawmill') h += sawmillLines(k).map(l => `<p class="stat">${l}</p>`).join('');
+      // A Lumber Camp names the Sawmill's share of its bonus, as a trade names its Tavern's.
+      const saw = t.id === 'lumber' ? adjFrom('lumber', ...xy(k), 'sawmill') : 0;
+      if (d.adj) h += `<p class="stat">Adjacency<span class="wide"> bonus</span>: <b>${pct(info.adj)}</b>${saw > 0 ? ` <span class="nw">(Sawmill ${pct(saw)})</span>` : ''}</p>`;
       if (d.work) h += `<p class="stat">Workers: ${kind.jobs(t)} ${sprite('pop', 'villagers')}${calc.staff < 1 ? ` <span class="warn">(${Math.round(calc.staff * 100)}% staffed<span class="wide"> — build cottages</span>)</span>` : ''}</p>`;
       h += `</div><p class="muted kindnote">One upgrade raises every ${d.name} you have, and new ones are built at the same level.</p>`;
       h += `<div class="row">${kindUpgradeButton(t.id, 'btn upkind')}
@@ -381,7 +410,7 @@ function renderInspector() {
     else {
       const fans = BUILD_ORDER.filter(b => BUILDINGS[b].adj && BUILDINGS[b].adj.terrain && BUILDINGS[b].adj.terrain[tr]).map(b => BUILDINGS[b].icon + ' ' + plural(b));
       const c = clearCost();
-      h = `<h3>${TERRAIN[tr].icon} ${TERRAIN[tr].name}</h3><p>Nothing can be built here, but ${fans.join(' and ')} beside it work 50% harder.</p>
+      h = `<h3>${TERRAIN[tr].icon} ${TERRAIN[tr].name}</h3><p>Nothing can be built here, but ${fans.join(' and ')} beside it work 50% harder.${tr === 'water' ? ` A Sawmill beside it boosts its Lumber Camps half as much again.` : ''}</p>
         <p class="muted">Short of room? Clearing it makes an open plot, but the neighbours lose its bonus. Each clearing costs more than the last.</p>
         <div class="row"><button class="btn${canAfford(c) ? '' : ' cant'}" data-act="clear" data-id="${sel.tile}">Clear land ${costHTML(c)}</button></div>`;
     }

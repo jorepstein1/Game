@@ -341,16 +341,24 @@ const buildCost = id => scaleCost(BUILDINGS[id].cost, copyStep(id, count(id)) * 
 const kindUpgradeCost = id => scaleCost(BUILDINGS[id].cost, Math.max(1, copiesWorth(id, count(id))) * (levelWorth(id, kindLevel(id) + 1) - levelWorth(id, kindLevel(id))));
 
 // Adjacency: terrain and buildings are separate namespaces (def.adj.terrain / def.adj.building).
+// A building neighbour gives its bonus times √(its kind's level), and a giver with `water` (the Sawmill) gives
+// 1 + water times that while it touches water itself.
+const byWater = (x, y) => neighbors(x, y).some(([a, b]) => !state.run.tiles[a + ',' + b] && state.run.terrain[a][b] === 'water');
+const giverScale = (id, x, y) => Math.sqrt(kindLevel(id)) * (BUILDINGS[id].water && byWater(x, y) ? 1 + BUILDINGS[id].water : 1);
 function adjBonus(id, x, y) {
   const a = BUILDINGS[id].adj; if (!a) return 0;
   let s = 0;
   for (const [nx, ny] of neighbors(x, y)) {
     const t = state.run.tiles[nx + ',' + ny];
-    if (t) { if (t.kind === 'building' && a.building && a.building[t.id]) s += a.building[t.id] * Math.sqrt(kindLevel(t.id)); }
+    if (t) { if (t.kind === 'building' && a.building && a.building[t.id]) s += a.building[t.id] * giverScale(t.id, nx, ny); }
     else if (a.terrain && a.terrain[state.run.terrain[nx][ny]]) s += a.terrain[state.run.terrain[nx][ny]];
   }
   return s;
 }
+// The part of a building's adjacency bonus that its neighbours of kind `giver` give (the Sawmill's share of a camp's bonus).
+function adjFrom(id, x, y, giver) { const b = BUILDINGS[id].adj && BUILDINGS[id].adj.building, per = (b && b[giver]) || 0; let s = 0;
+  for (const [nx, ny] of neighbors(x, y)) { const t = state.run.tiles[nx + ',' + ny]; if (per && t && t.kind === 'building' && t.id === giver) s += per * giverScale(giver, nx, ny); }
+  return s; }
 const boosts = (receiver, giver) => (giver === 'tavern' && hasOwn(TRADES, receiver)) || !!(BUILDINGS[receiver].adj && BUILDINGS[receiver].adj.building && BUILDINGS[receiver].adj.building[giver]);
 function givesTo(id, x, y) { // how many neighbours would be boosted by placing `id` here
   let c = 0;
@@ -792,7 +800,7 @@ function sanitizeSave(raw, now) {
   if (v > SAVE_VERSION) throw new Error('save is from a newer version');
   // Version 2 had one decree at a time, claimed in order: everything before the current one counts as claimed.
   if (v < 3) { const at = o.meta.decree === null ? DECREES.length : DECREES.findIndex(d => d.id === o.meta.decree), done = {};
-    if (o.meta.decree !== undefined) for (const d of DECREES.slice(0, at < 0 ? DECREES.length : at)) if (!DECREES_NEW_IN_V3.includes(d.id)) done[d.id] = 1; // newer ones are still to be had
+    if (o.meta.decree !== undefined) for (const d of DECREES.slice(0, at < 0 ? DECREES.length : at)) if (!DECREES_NEW_IN_V3.includes(d.id) && !DECREES_NEW_LATER.includes(d.id)) done[d.id] = 1; // newer ones are still to be had
     if (at < 0 && o.meta.decree !== undefined) notes.push('A decree in this save no longer exists; the decree chain was marked complete.');
     o = Object.assign({}, o, { meta: Object.assign({}, o.meta, { decreesDone: done }) }); }
 
