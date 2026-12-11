@@ -241,7 +241,7 @@ function play(seed, opts) {
       if (pick.k === 'hall') noteHall();
       const dg = sim.calc.base.gold - g0;
       if (pick.k === 'build' || pick.k === 'up') { // target E: what it adds to the income of the material it makes, and its payback in hours
-        const mk = B[pick.id].glob ? 'gold' : Object.keys(B[pick.id].out || { gold: 0 })[0], before = mk === 'food' ? C.base.food + C.eaten : C.base[mk], after = mk === 'food' ? sim.calc.base.food + sim.calc.eaten : sim.calc.base[mk];
+        const mk = B[pick.id].glob ? 'gold' : Object.keys(B[pick.id].out || { gold: 0 })[0], before = mk === 'food' ? C.foodMade : C.base[mk], after = mk === 'food' ? sim.calc.foodMade : sim.calc.base[mk]; // food: what the Farms make, before upkeep and before the trades and camps eat
         const cost = Object.keys(pick.cost).reduce((t, r) => t + (rb[r] > 0 ? pick.cost[r] / rb[r] : 0), 0); // seconds of income the price takes to earn, summed over its materials
         out.felt.push({ t: now, hall: sim.hallLevel(), reign: out.prestiges.length, k: pick.k, id: pick.id, mat: mk, gain: before > 0 ? after / before - 1 : Infinity, payback: after > before ? cost * before / (after - before) / 3600 : Infinity }); }
       if (pick.k !== 'hall' && g0 > 0 && dg > 1e-9 * g0 && isFinite(earn)) out.paybacks.push({ hall: sim.hallLevel(), reign: out.prestiges.length, hours: earn / (dg / g0) / 3600, weight: earn, kind: pick.k });

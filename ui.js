@@ -87,6 +87,16 @@ function buildAdds(id) { const d = BUILDINGS[id], a = {}, L = kindLevel(id), st 
   if (d.glob) for (const r in calc.base) { if (calc.base[r] > 0) a[r] = calc.base[r] * d.glob * L; }
   else for (const r in d.out || {}) a[r] = d.out[r] * levelMultAt(id, L) * calc.mult * researchMult(id) * (d.out.food ? repBonus('food') : 1) * st;
   return a; }
+// A Farm's or Mill's card, once the trades or camps eat: the food it makes, then what the eaters make of it, so a card
+// never shows wood or gold alone: "adds +1.5 food; the Woodcutters make +0.4 wood from it".
+function feedAddsHTML(id) {
+  const d = BUILDINGS[id], st = d.work ? staffAfter(d.work * kindLevel(id)) : 1, before = compute({ staff: calc.staff }), after = afterBuild(id);
+  const food = (after.foodMade - before.foodMade) * st, made = {}, who = [];
+  for (const r of ['gold', 'wood']) { const x = (after.base[r] - before.base[r]) * st; if (x > 1e-9) made[r] = x; }
+  if (made.gold) who.push('trades'); if (made.wood) who.push('Woodcutters');
+  const list = o => Object.keys(o).map(r => `<b>${fmtRate(o[r])}</b> ${RESOURCES[r].icon}`).join(' ');
+  return food > 1e-9 ? `<span class="adds">adds ${list({ food })}${who.length ? `<span class="via">; the ${who.join(' and ')} make ${list(made)} from it</span>` : ''}</span>` : '';
+}
 // A Tavern does something only beside trades: its card shows what it would add on the best open plot beside one.
 function tavernBest() { let best = {}; const r = mapRadius(), run = state.run;
   for (let x = MAP_MID - r; x <= MAP_MID + r; x++) for (let y = MAP_MID - r; y <= MAP_MID + r; y++) {
@@ -100,7 +110,7 @@ const tileLevel = t => t.kind === 'hall' ? t.level : kindLevel(t.id);
 function kindUpgradeEffect(id) {
   const after = afterKindUpgrade(id), adds = {};
   for (const r in calc.base) { const d = after.base[r] - calc.base[r]; if (d > 1e-9) adds[r] = d; }
-  return { adds, gold: after.base.gold - calc.base.gold, starved: after.supply < 0.995, housing: after.cap - calc.cap, jobs: after.need - calc.need };
+  return { adds, gold: after.base.gold - calc.base.gold, wood: after.base.wood - calc.base.wood, starved: after.supply < 0.995, campsShort: after.campWanted > 0 && after.campSupply < 0.995, housing: after.cap - calc.cap, jobs: after.need - calc.need };
 }
 // Plain effect text for the upgrade button: "output ×3", the flat gain for Cottages, Farms and Mills, housing for Cottages.
 function kindUpgradeText(id, fx) {
@@ -111,9 +121,11 @@ function kindUpgradeText(id, fx) {
     parts.push(tavernsIdle() ? 'no effect yet: no Tavern is beside a trade' : 'food saving ' + tavernCut(L) + ' → ' + tavernCut(L + 1) + (fx.gold > 0.05 ? ' · gold ' + fmtRate(fx.gold) : '')); }
   else if (!d.out) { const b = BUILDINGS.market.adj.building[id] || 0, L = kindLevel(id); // the Guildhall
     parts.push(guildsIdle() ? 'no effect yet: no Guildhall is beside a Market or Blacksmith' : 'boost ' + pct(b * Math.sqrt(L)) + ' → ' + pct(b * Math.sqrt(L + 1))); }
+  else if (id === 'lumber' && fx.campsShort) parts.push('wood ' + fmtRate(fx.wood)); // short of food after it: the camps' true gain, not ×3
   else if (!d.linear) parts.push('output ×' + OUT_GROWTH);
   else for (const r in fx.adds) parts.push(fmtRate(fx.adds[r]) + ' ' + RESOURCES[r].icon);
-  if (TRADES[id] && !(id === 'guild' && guildsIdle())) parts.push('food ×' + TRADE_NEED_GROWTH);
+  if ((TRADES[id] && !(id === 'guild' && guildsIdle())) || id === 'lumber') parts.push('food ×' + TRADE_NEED_GROWTH);
+  if (id === 'lumber' && fx.gold < -1e-9) parts.push('gold ' + fmtRate(fx.gold)); // camps first: hungrier camps leave the trades less
   if (fx.housing > 0) parts.push('+' + fmt(fx.housing) + ' housing');
   if (fx.jobs > 0) parts.push('needs ' + fmt(fx.jobs) + ' more ' + sprite('pop', 'villagers'));
   return parts.map((p, i) => `<span class="part">${p}${i < parts.length - 1 ? ' ·' : ''}</span>`).join(' '); // the line breaks after a "·", never inside a part
@@ -143,8 +155,16 @@ function tradeLine() {
 // What would feed the Lumber Camps, when they are short.
 function campNote() {
   if (calc.campSupply >= 0.995) return '';
-  return calc.surplus <= 0 ? 'No spare food: build Farms or a Mill.' : `More Farms or a Mill would feed them${anyTrade() && state.meta.feedFirst !== 'camps' ? ' (the trades eat first)' : ''}.`;
+  if (calc.surplus > 0 && anyTrade() && state.meta.feedFirst !== 'camps' && calc.campUsed <= 1e-9) return 'The trades eat first and leave them nothing: more Farms or a Mill would feed them, or feed the Woodcutters first.';
+  return calc.surplus <= 0 ? 'No spare food: build Farms or a Mill.' : `They leave at least ${pctOf(1 - WOOD_SHARE)} of the spare food they reach for the store, so more Farms or a Mill would feed them${anyTrade() && state.meta.feedFirst !== 'camps' ? ' (the trades eat first)' : ''}.`;
 }
+// The same in a few words that fit the phone strip: "Fed 15%: add Farms", or "Fed 0%: the trades eat first" when they leave nothing.
+function campWhy() {
+  const why = calc.campSupply >= 0.995 ? `fully fed, ×${1 + WOOD_FED} wood` : calc.surplus > 0 && anyTrade() && state.meta.feedFirst !== 'camps' && calc.campUsed <= 1e-9 ? 'the trades eat first' : 'add Farms';
+  return `Fed <b>${pctOf(calc.campSupply)}</b>: ${why}`;
+}
+// All the camps together, in plain words: "Woodcutters get 1.5 of the 9.6 food/s they want".
+const campLine = () => `Woodcutters get ${fmtRate(calc.campUsed).slice(1, -2)} of the ${fmtRate(calc.campWanted).slice(1, -2)} food/s they want`;
 // Who eats the spare food first: on Lumber Camp and trade panels, once the town has both (before that there is nothing to choose).
 function feedFirstHTML() {
   if (!(count('lumber') > 0 && anyTrade())) return '';
@@ -336,13 +356,15 @@ function renderInspector() {
         ${open ? `<div class="row"><button class="btn${ok ? '' : ' cant'}" data-act="up" data-id="${k}">Raise ${aHall(t.level + 1)} ${costHTML(c)}</button></div>` : ''}`;
     } else {
       const d = BUILDINGS[t.id], info = calc.tiles[k] || { adj: 0, mult: 0, levelMult: 1 };
-      h = `<h3 class="kindhead">${d.icon} ${d.name} <span class="muted">· ${kindLine(t.id)}</span></h3><p class="job">${d.desc}</p><div class="bstats">`; // phones: the bar above the button names the kind
+      // With the "Spare food goes first to" setting (ff), phones drop the description and put the fed line and the setting first, so the strip shows them whole.
+      const ff = TRADES[t.id] || t.id === 'lumber' ? feedFirstHTML() : '';
+      h = `<h3 class="kindhead">${d.icon} ${d.name} <span class="muted">· ${kindLine(t.id)}</span></h3><p class="job${ff ? ' ff' : ''}">${d.desc}</p><div class="bstats${ff ? ' ff' : ''}">`; // phones: the bar above the button names the kind
       if (d.house) h += `<p class="stat">${sprite('cottage')} Houses <b>${fmt(kind.housing(t))}</b></p>`;
       if (d.out) h += '<p class="stat">Making ' + Object.keys(d.out).map(r => `<b>${fmtRate(d.out[r] * info.mult)} ${RESOURCES[r].icon}</b>`).join(' ') + '</p>';
       if (d.glob) h += `<p class="stat">All production <b>${pct(d.glob * kindLevel(t.id) * calc.staff)}</b></p>`;
-      if (TRADES[t.id]) h += `<p class="stat">Fed: <b>${pctOf(info.supply)}</b>${info.tavern ? ` · <span class="nw">${pctOf(info.tavern)} less food (Tavern)</span>` : ''}<span class="wide"> · ${tradeLine()}. ${tradeNote()}</span></p>`;
-      if (t.id === 'lumber') h += `<p class="stat">Fed: <b>${pctOf(info.supply)}</b> · <span class="nw">eats ${fmtRate((info.need || 0) * (info.supply || 0)).slice(1, -2)} of ${fmtRate(info.need || 0).slice(1)} ${RESOURCES.food.icon}</span><span class="wide">. Fully fed it makes ×${1 + WOOD_FED} wood. ${tradeLine()}. ${campNote()}</span></p>`;
-      if (TRADES[t.id] || t.id === 'lumber') h += feedFirstHTML();
+      if (TRADES[t.id]) h += `<p class="stat why">Fed: <b>${pctOf(info.supply)}</b>${info.tavern ? ` · <span class="nw">${pctOf(info.tavern)} less food (Tavern)</span>` : ''}<span class="wide"> · ${tradeLine()}. ${tradeNote()}</span></p>`;
+      if (t.id === 'lumber') h += `<p class="stat why"><span class="wide">Fed: <b>${pctOf(info.supply)}</b> · ${campLine()}. Fully fed they make ×${1 + WOOD_FED} wood.${anyTrade() ? ' ' + tradeLine() + '.' : ''}${campNote() ? ' ' + campNote() : ''}</span><span class="narrow">${campWhy()}</span></p>`;
+      h += ff;
       if (t.id === 'smith') h += `<p class="stat"><span class="nw">Running at <b>${pctOf(info.run)}</b></span><span class="wide"> · ${forgeLine()}.${calc.smithRun < 0.995 ? ' More Mines would run them harder.' : ''}</span></p>`;
       if (t.id === 'tavern') h += `<p class="stat">${tavernLine(k)}</p>`;
       if (t.id === 'guild') h += `<p class="stat">${guildLine(k)}</p>`;
@@ -416,7 +438,7 @@ function renderPanel() {
       if (d.hall > hall) { if (d.hall === hall + 1) h += `<div class="card locked"><div class="ic">${sprite('lock')}</div><div class="bd">${d.name} — requires ${aHall(d.hall)}</div></div>`; continue; }
       const c = buildCost(id), L = kindLevel(id);
       h += `<button class="card${ui.sel.build === id ? ' on' : ''}${canAfford(c) ? '' : ' cant'}" data-act="pick" data-id="${id}">
-        <div class="ic">${d.icon}</div><div class="bd"><div class="nm">${d.name} <span>×${count(id)}${L > 1 ? ' · level ' + L : ''}</span></div><div class="muted">${d.desc}</div>${L > 1 ? `<div class="muted lvnote">New ones are built at level ${L}.</div>` : ''}${costHTML(c)}${addsHTML(buildAdds(id))}${tradeWarning(id)}${hallDelay(c, buildAdds(id), d.work * L)}${d.house ? housingWarning(Math.floor(d.house * levelMultAt(id, L) * repBonus('housing'))) : ''}</div></button>`;
+        <div class="ic">${d.icon}</div><div class="bd"><div class="nm">${d.name} <span>×${count(id)}${L > 1 ? ' · level ' + L : ''}</span></div><div class="muted">${d.desc}</div>${L > 1 ? `<div class="muted lvnote">New ones are built at level ${L}.</div>` : ''}${costHTML(c)}${(id === 'farm' || id === 'mill') && fedLinked(id) ? feedAddsHTML(id) : addsHTML(buildAdds(id))}${tradeWarning(id)}${hallDelay(c, buildAdds(id), d.work * L)}${d.house ? housingWarning(Math.floor(d.house * levelMultAt(id, L) * repBonus('housing'))) : ''}</div></button>`;
     }
     if (!hallFirst) h += '<hr>' + hallHint();
     if (run.exp < EXPAND_COST.length) { const c = EXPAND_COST[run.exp], n = MAP_RADIUS[run.exp + 1] * 2 + 1, land = landAhead(), last = run.exp === EXPAND_COST.length - 1;

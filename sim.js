@@ -413,8 +413,10 @@ const canPrestige = () => hallLevel() >= PRESTIGE_HALL && pendingCrowns() >= CRO
 // A Guildhall eats like the others but makes no gold: its boost to its neighbours does not depend on supply.
 // Woodcutters (see data.js, WOOD_FOOD): Lumber Camps eat spare food as well, with a need set the same way. Whoever
 // state.meta.feedFirst names ('trades' or 'camps') takes what it needs first and the other group gets what is left:
-//   camp supply = min(1, food the camps get / food all camps need)     camp wood = usual wood × (1 + WOOD_FED × camp supply)
-// so an unfed camp makes exactly its usual wood, and nothing reaches below the trades' floor.
+//   camps get  = min(food all camps need, WOOD_SHARE × the spare food that reaches them: all of it camps first, what the trades leave trades first)
+//   camp supply = food the camps get / food all camps need     camp wood = usual wood × (1 + WOOD_FED × camp supply)
+// so an unfed camp makes exactly its usual wood, nothing reaches below the trades' floor, and at least 1 - WOOD_SHARE of
+// what the trades leave stays food income: a town with camps still fills its store.
 // The trades and camps take only spare income, never the store, so the store never falls because of them.
 // opts.staff: staffing to use instead of the town's own (a preview that assumes housing keeps up).
 function compute(opts) {
@@ -467,10 +469,11 @@ function compute(opts) {
   const smithRun = ironWanted > 0 ? Math.min(1, SMITH_SHARE * Math.max(0, ironMade) / ironWanted) : 0;
   for (const o of trades) { if (o.id === 'smith') { o.food *= smithRun; tiles[o.k].need = o.food; } foodWanted += o.food; }
   // Taken as a min, not as wanted × ratio, so that trades eating all the spare food leave the income at exactly 0.
-  // The trades and the camps: whoever eats first takes what it needs, the other what is left.
+  // The trades and the camps: whoever eats first takes what it needs, the other what is left; the camps never more than
+  // WOOD_SHARE of what reaches them. Trades first, the trades' share is the same expression as before the camps ate.
   let campWanted = 0; for (const c of camps) campWanted += c.food;
   const net = foodMade - eaten, surplus = Math.max(0, net), campsFirst = state.meta.feedFirst === 'camps';
-  const campUsed = Math.min(campsFirst ? surplus : Math.max(0, surplus - foodWanted), campWanted);
+  const campUsed = Math.min(WOOD_SHARE * (campsFirst ? surplus : Math.max(0, surplus - foodWanted)), campWanted);
   const foodUsed = Math.min(campsFirst ? Math.max(0, surplus - campUsed) : surplus, foodWanted);
   const supply = foodWanted > 0 ? foodUsed / foodWanted : 0, fed = TRADE_FLOOR + (1 - TRADE_FLOOR) * supply;
   const campSupply = campWanted > 0 ? campUsed / campWanted : 0, campFed = 1 + WOOD_FED * campSupply;
@@ -773,8 +776,12 @@ function upgradeLegacySave(o) {
 const TRADE_KINDS = Object.keys(TRADES);
 const FRONTIER_NOTE = 'Your borders can grow once more: the Frontier, a ring of new land around your map, is at the bottom of the Build tab.';
 const TRADER_NOTE = `Research above the Village Hall is now sold as charters by a travelling trader, who comes once you hold a Keep and then every ${TRADER_HOURS} hours with ${TRADER_OFFERS} to choose from. You buy one per visit, and visits wait for you. Everything you already know is kept.`;
-const EAT_NOTE = 'The trades now eat. Markets, Blacksmiths and Guildhalls share the food your town does not eat, and slow down when there is too little, so Farms and Mills matter again. Taverns no longer make gold or boost Cottages: trades beside a Tavern need less food, so it may pay to move one. Your food store is untouched.';
-const WOOD_NOTE = `Lumber Camps now eat too. Fed from the food your town does not eat, a camp makes up to ${WOOD_FED === 1 ? 'twice its' : 1 + WOOD_FED + ' times its'} wood; unfed, it makes what it always did. The trades still eat first: once you have both, tap a Lumber Camp or a trade to feed the Woodcutters first instead. Your food store is untouched.`;
+const EAT_RULE = 'The trades now eat. Markets, Blacksmiths and Guildhalls share the food your town does not eat, and slow down when there is too little, so Farms and Mills matter again. Taverns no longer make gold or boost Cottages: trades beside a Tavern need less food, so it may pay to move one.';
+const WOOD_RULE = `Lumber Camps now eat too. Fed from the food your town does not eat, a camp makes up to ${WOOD_FED === 1 ? 'twice its' : 1 + WOOD_FED + ' times its'} wood; unfed, it makes what it always did, and they always leave some of the spare food for the store. The trades still eat first: once you have both, tap a Lumber Camp or a trade to feed the Woodcutters first instead.`;
+const UNTOUCHED = ' Your food store is untouched.';
+const EAT_NOTE = EAT_RULE + UNTOUCHED;
+const WOOD_NOTE = WOOD_RULE + UNTOUCHED;
+const EAT_WOOD_NOTE = EAT_RULE + ' ' + WOOD_RULE + UNTOUCHED; // a town told both is told once
 // Returns { state, notes }. Throws if the data is not a save at all (or is from a newer version).
 function sanitizeSave(raw, now) {
   if (!isObj(raw)) throw new Error('not a save');
@@ -842,9 +849,10 @@ function sanitizeSave(raw, now) {
   // Version 5 gave the trades their jobs: a town that already has one is told once why its gold income changed.
   // Version 5 gave the trades their jobs and version 6 made them eat spare food, with the Tavern feeding them: a town
   // that already has one is told once why its income changed (one note, the latest rules, covers both).
-  if (v < 6 && Object.keys(run.tiles).some(k => TRADE_KINDS.includes(run.tiles[k].id) || run.tiles[k].id === 'tavern')) notes.push(EAT_NOTE);
+  // Version 9 made the Lumber Camps eat as well: a town with a camp is told once, in the same note when it is told both.
+  { const eat = v < 6 && Object.keys(run.tiles).some(k => TRADE_KINDS.includes(run.tiles[k].id) || run.tiles[k].id === 'tavern'), wood = v < 9 && Object.keys(run.tiles).some(k => run.tiles[k].id === 'lumber');
+    if (eat || wood) notes.push(eat && wood ? EAT_WOOD_NOTE : eat ? EAT_NOTE : WOOD_NOTE); }
   if (old && run.exp >= 3) notes.push(FRONTIER_NOTE);
-  if (v < 9 && Object.keys(run.tiles).some(k => run.tiles[k].id === 'lumber')) notes.push(WOOD_NOTE); // version 9: the Lumber Camps eat
   if (dropped) notes.push(dropped + (dropped === 1 ? ' building in this save was not recognised and was removed.' : ' buildings in this save were not recognised and were removed.'));
   const research = isObj(r.research) ? r.research : {};
   for (const item of RESEARCH) if (research[item.id]) run.research[item.id] = 1;

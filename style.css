@@ -279,12 +279,20 @@ hr { border: 0; border-top: 1px solid #a88f5a; margin: 10px 0; }
   #inspector .narrow { display: block; }
   #inspector .hallend.narrow p { margin: 0; font-size: 13px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* three lines that fit a 60px strip */
   #inspector .bstats p.stat { display: inline; margin: 0 10px 0 0; }
-  #inspector .bstats p.stat.feedfirst { display: block; margin: 3px 0 0; }   /* the setting gets a line of its own, buttons big enough to tap */
+  #inspector .bstats p.stat.feedfirst { display: block; margin: 3px 0 4px; }   /* the setting gets a line of its own, buttons big enough to tap, and room below them */
+  #inspector span.narrow { display: inline; }
   .seg { min-height: 32px; padding: 3px 12px; }
+  /* With the setting: the description goes, and the fed line and the setting come first, so a 60px strip shows both whole. */
+  #inspector .job.ff { display: none; }
+  #inspector .bstats.ff { display: flex; flex-wrap: wrap; align-items: baseline; }
+  #inspector .bstats.ff p.stat { margin: 0 10px 0 0; }
+  #inspector .bstats.ff p.stat.why { order: -1; flex: 0 0 100%; font-size: 13px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #inspector .bstats.ff p.stat.feedfirst { order: -1; flex: 0 0 100%; margin: 2px 0 4px; }
+  #inspector .bstats.ff .seg { min-height: 30px; }
   #inspector .job { display: none; margin: 0 0 2px; font-size: 12px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* one line, on phones tall enough for it */
 }
 /* Taller phones have room for more lines of detail under the map (an 11x11 map still fits its 490px at 390x844). */
-@media (max-width: 800px) and (min-height: 740px) { #strip { height: 78px; } #inspector .goal, #inspector .lead { -webkit-line-clamp: 3; } #inspector .job { display: block; } }
+@media (max-width: 800px) and (min-height: 740px) { #strip { height: 78px; } #inspector .bstats.ff .seg { min-height: 32px; } #inspector .goal, #inspector .lead { -webkit-line-clamp: 3; } #inspector .job { display: block; } }
 @media (max-width: 800px) and (min-height: 830px) { #strip { height: 96px; } #inspector .goal, #inspector .lead { -webkit-line-clamp: 4; } }
 /* A phone on its side: the map takes the left at full height; the strip, bar and tabs stack on the right. */
 @media (max-height: 500px) and (orientation: landscape) {

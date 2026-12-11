@@ -89,9 +89,12 @@ const TRADES = { market: { food: 27 }, smith: { food: 1, iron: 0.11 }, guild: { 
 // Woodcutters (sim.js, compute). Lumber Camps eat spare food too, like the trades: never the store, and a camp's need
 // grows with its kind's level (TRADE_NEED_GROWTH), the realm bonus and staffing, never adjacency or research. Unfed, a
 // camp makes exactly its usual wood; fully fed, 1 + WOOD_FED times that, in a straight line between. Which group eats
-// first, the trades or the camps, is the player's setting (state.meta.feedFirst); the other gets what is left.
-const WOOD_FOOD = 6;              // a camp's food need per second at level 1 and full staff, per wood of its level-1 rate (3 raised one map's Castle a check-in early in the balance test)
+// first, the trades or the camps, is the player's setting (state.meta.feedFirst); the other gets what is left. The camps
+// never take more than WOOD_SHARE of the spare food that reaches them (all of it with camps first, what the trades leave
+// with trades first), so a town with camps still fills its store and has a buffer when a Farm goes.
+const WOOD_FOOD = 4.5;            // a camp's food need per second at level 1 and full staff, per wood of its level-1 rate (with WOOD_SHARE, 4 to 4.75 keep every hall in its window; 3.75 and 5 raise map 110's Castle a check-in early)
 const WOOD_FED = 1;               // extra wood a fully fed camp makes, as a share of its usual wood
+const WOOD_SHARE = 0.75;          // the most of the spare food reaching them that the camps may eat; the rest stays food income
 // Upgrades are by kind: one upgrade raises every building of that kind, standing or still to be built. Prices
 // follow one rule (sim.js, "Prices"). A kind with n standing at level L has a worth
 //   worth(n, L) = cost × W(n) × U(L)
@@ -138,7 +141,7 @@ const BUILDINGS = {
   cottage: { name: 'Cottage', icon: '🏠', hall: 1, cost: { gold: 5, wood: 10 }, house: 5, linear: true, growth: 2, upgradeGrowth: LINEAR_UPGRADE_GROWTH, late: { from: 6, growth: 5 }, out: { gold: 0.4 },
     desc: 'Houses villagers, who pay a modest tax.' },
   lumber: { name: 'Lumber Camp', icon: '🪓', hall: 1, cost: { gold: 20, wood: 5 }, work: 2, growth: 3, upgradeGrowth: 18, lift: 10, late: { from: 4, growth: 8 }, out: { wood: 0.8 },
-    adj: { terrain: { forest: 0.5 } }, desc: 'Fells timber. Wants forest nearby.' },
+    adj: { terrain: { forest: 0.5 } }, desc: 'Fells timber. Wants forest nearby. Spare food makes it cut more.' },
   farm: { name: 'Farm', icon: '🌾', hall: 1, cost: { gold: 10, wood: 15 }, work: 2, linear: true, growth: 2.5, upgradeGrowth: 8, late: { from: 5, growth: 6 }, out: { food: 1.5 },
     adj: { terrain: { water: 0.5 }, building: { mill: 0.5 } }, desc: 'Feeds the town and its trades. Likes water and a Mill.' },
   quarry: { name: 'Quarry', icon: '⛏️', hall: 1, cost: { gold: 120, wood: 80 }, work: 3, growth: 3, upgradeGrowth: 18, lift: 10, late: { from: 4, growth: 8 }, out: { stone: 0.5 },
@@ -211,7 +214,7 @@ const MAX_REPEATABLE = 500;
 // done(): boolean, or progress(): [current, target]. Both read the live game through sim.js helpers.
 const DECREES = [
   { id: 'roof', title: 'A Roof Overhead', desc: 'Build a Cottage: pick it in the Build list, then tap an empty green plot.', done: () => count('cottage') >= 1, reward: { wood: 20 } },
-  { id: 'timber', title: 'Timber!', desc: 'Build a Lumber Camp. Beside a forest it works 50% faster.', done: () => count('lumber') >= 1, reward: { gold: 40 } },
+  { id: 'timber', title: 'Timber!', desc: 'Build a Lumber Camp. Beside a forest it works 50% faster, and food your town does not eat makes it cut more.', done: () => count('lumber') >= 1, reward: { gold: 40 } },
   { id: 'bread', title: 'Daily Bread', desc: 'Build a Farm so nobody goes hungry.', done: () => count('farm') >= 1, reward: { food: 50, wood: 20 } },
   { id: 'hamlet', title: 'A Growing Hamlet', desc: 'Reach a population of 12.', progress: () => [state.run.pop, 12], reward: { gold: 80 } },
   { id: 'land', title: 'Lay of the Land', desc: 'Give any building an adjacency bonus of 50% or more.', done: () => Object.values(calc.tiles).some(t => t.adj >= 0.5), reward: { wood: 60 } },

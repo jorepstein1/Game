@@ -201,7 +201,7 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
     'with the Manor within reach a Cottage card says what buying it does to the wait; workplaces the town could not staff make no such claim ' + JSON.stringify([guide.near.cottage, guide.near.lumber, guide.near.quarry]));
   ok(/Rest: time away counts extra once the town has worked undisturbed for 1h 0m more since your last purchase\./.test(guide.near.rest0) && /Rested: time away counts extra, because the town has worked undisturbed since your last purchase\./.test(guide.near.rest1), 'the next-hall card says where the rested bonus stands ' + JSON.stringify([guide.near.rest0, guide.near.rest1]));
   ok(/You can abdicate: 20 Crowns on offer/.test(guide.near.abd) && /You can abdicate: 20 Crowns on offer/.test(guide.near.realm || ''), 'when abdication is open the next-hall card and the Realm tab say so, with the Crowns on offer ' + JSON.stringify(guide.near.realm));
-  ok(/adds \+\d.*\[(Food|Wood)\]/.test(guide.farm || '') && /adds \+\d.*\[Gold\]/.test(guide.cot || '') && /adds \+\d.*\[Wood\]/.test(guide.res || ''), 'build and research cards say what the purchase adds per second ' + JSON.stringify([guide.farm, guide.cot, guide.res]));
+  ok(/adds \+\d[^[]*\[Food\]/.test(guide.farm || '') && /adds \+\d.*\[Gold\]/.test(guide.cot || '') && /adds \+\d.*\[Wood\]/.test(guide.res || ''), 'build and research cards say what the purchase adds per second ' + JSON.stringify([guide.farm, guide.cot, guide.res]));
   ok(guide.titles.length === 3 && /A Roof Overhead/.test(guide.titles[0]) && guide.claimable.join() === 'true,true,false' && guide.pinned === 'bread' && /Daily Bread/.test(guide.goal) && guide.after.done.join() === 'timber' && guide.after.open.join() === 'roof,bread,hamlet' && guide.after.pinned === 'bread',
     'three decrees are open at once; any can be claimed, one can be pursued, and claiming one brings the next ' + JSON.stringify(guide.after));
   // Collect Taxes is a start-of-game button: it is hidden from the Manor on, so the key-repeat check runs at a Village Hall
@@ -679,7 +679,7 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
       `${w}x${h}: the Market, Blacksmith and Guildhall Upgrade buttons and job lines show every line whole, no "…", the villagers needed included ` + JSON.stringify(all.map(k => [k, got[k].eff, got[k].cut])));
     ok(/^(output ×3|gold [+-][\d.]+\/s) · food ×2/.test(got.market.eff) && /^(output ×3|gold [+-][\d.]+\/s) · food ×2/.test(got.smith.eff) && /^(boost \+100% → \+141%|gold [+-][\d.]+\/s) · food ×2/.test(got.guild.eff) && /Boosting 1 Market and 1 Blacksmith/.test(got.guild.stat),
       `${w}x${h}: a Guildhall beside a trade advertises its boost ` + JSON.stringify([got.guild.eff, got.guild.stat]));
-    ok(/^output ×3( · needs \d+ more)?$/.test(got.lumber), `${w}x${h}: a Lumber Camp upgrade says output ×3 and no rates ` + JSON.stringify(got.lumber));
+    ok(/^(output ×3|wood \+[\d.]+\/s) · food ×2( · needs \d+ more)?$/.test(got.lumber), `${w}x${h}: a Lumber Camp upgrade says output ×3, or the wood it really adds while the camps would stay short, and food ×2 ` + JSON.stringify(got.lumber));
     ok(/^(boost \+100% → \+141%|gold [+-][\d.]+\/s) · food ×2/.test(got.lone.eff) && /Boosting nothing: build Markets or Blacksmiths beside it/.test(got.lone.stat),
       `${w}x${h}: a Guildhall beside nothing, while another touches a Market: the upgrade keeps its boost figure, the panel says this one boosts nothing ` + JSON.stringify([got.lone.eff, got.lone.stat]));
     ok(/^no effect yet: no Guildhall is beside a Market or Blacksmith/.test(got.idle.eff) && !/boost/.test(got.idle.eff) && /Boosting nothing/.test(got.idle.stat) && !got.idle.cant && got.idle.bought === 2,
@@ -707,9 +707,9 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
         tip: [...document.querySelectorAll('#res .chip')].map(c => c.title).find(t => /^Food/.test(t)) };
       ui.sel = {}; ui.tab = 'build'; ui.sheet = true; render(); const card = document.querySelector('#panel .card[data-id="farm"] .adds'); out.farmAdds = card ? card.innerHTML : '';
       ui.sheet = false; render(); return out; });
-    ok(/Fed: \d+% · eats [\d.]+ of [\d.]+\/s/.test(lone.text) && !lone.control && (w > 800 || lone.fits) && lone.docW <= w && /Woodcutters eat [\d.]+ of [\d.]+ spare food\/s \(\d+% fed\)/.test(lone.tip || '') && !/Trades/.test(lone.tip) && /sp-wood/.test(lone.farmAdds),
-      `${w}x${h}, camps and no trade: the camp says Fed and what it eats, no setting yet (nothing to choose), the food chip names the Woodcutters, a Farm's card adds wood ` + JSON.stringify(lone));
-    if (w > 800) ok(/Fully fed it makes ×2 wood/.test(lone.text) && /More Farms or a Mill would feed them/.test(lone.text), `${w}px: the camp panel says what feeding does and what would feed it ` + JSON.stringify(lone.text));
+    ok((w > 800 ? /Fed: \d+% · Woodcutters get [\d.]+ of the [\d.]+ food\/s they want\. Fully fed/ : /Fed \d+%: add Farms/).test(lone.text) && !/ \./.test(lone.text) && !lone.control && (w > 800 || lone.fits) && lone.docW <= w && /Woodcutters eat [\d.]+ of [\d.]+ spare food\/s \(\d+% fed\)/.test(lone.tip || '') && !/Trades/.test(lone.tip) && /^adds <b>\+[\d.]+\/s<\/b> [^;]*sp-food[^;]*; the Woodcutters make <b>\+[\d.]+\/s<\/b> [^;]*sp-wood/.test(lone.farmAdds.replace(/<span class="via">/, '')),
+      `${w}x${h}, camps and no trade: the camp says Fed and what the camps get (on a phone, in one short line with what would feed them), no setting yet (nothing to choose), the food chip names the Woodcutters, a Farm's card adds food first, then the wood the camps make of it ` + JSON.stringify(lone));
+    if (w > 800) ok(/Fully fed they make ×2 wood/.test(lone.text) && /leave at least 25% of the spare food they reach for the store, so more Farms or a Mill would feed them/.test(lone.text), `${w}px: the camp panel says what feeding does and what would feed it ` + JSON.stringify(lone.text));
     // A Market as well: the setting shows on the camp and on the Market, tapping it switches who eats first.
     const look = () => pg.evaluate(() => { const ins = document.getElementById('inspector'), f = ins.querySelector('.feedfirst');
       if (!f) return { control: false };
@@ -718,6 +718,12 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
       const bar = document.getElementById('buildbar').getBoundingClientRect();
       return { control: true, text: f.innerText.replace(/\s+/g, ' '), btns, aboveBar: innerWidth > 800 || btns.every(b => b.right <= innerWidth) && f.getBoundingClientRect().bottom <= bar.top + 1, docW: document.documentElement.scrollWidth, all: ins.innerText.replace(/\s+/g, ' ') }; });
     await pg.evaluate(() => { state.run.tiles['5,5'] = { kind: 'building', id: 'market' }; calc = compute(); state.run.pop = calc.cap; calc = compute(); ui.sel = { tile: '5,7' }; render(); }); await settle(pg);
+    // Before any scrolling: on a phone the fed line and the setting come first and show whole, with room below the buttons.
+    const first = await pg.evaluate(() => { const ins = document.getElementById('inspector'), ir = ins.getBoundingClientRect(), why = ins.querySelector('.why'), bs = [...ins.querySelectorAll('.feedfirst button')].map(b => b.getBoundingClientRect());
+      const up = document.querySelector((innerWidth < 800 ? '#buildbar' : '#inspector') + ' [data-act="upkind"] .eff');
+      return { top: ins.scrollTop, why: why.innerText.replace(/\s+/g, ' ').trim(), room: Math.min(...bs.map(r => ir.bottom - 2 - r.bottom)), job: !!(ins.querySelector('.job') && ins.querySelector('.job').offsetHeight), up: up ? up.innerText.replace(/\s+/g, ' ') : null }; });
+    ok((w > 800 || first.top === 0 && /^Fed 0%: the trades eat first$/.test(first.why) && first.room >= 2 && !first.job) && /food ×2/.test(first.up || '') && /wood \+[\d.]+/.test(first.up || '') && !/output ×3/.test(first.up),
+      `${w}x${h}: a phone shows the reason and the setting whole without scrolling, the description dropped; the camp upgrade says food ×2 and the wood it really adds while the camps stay short ` + JSON.stringify(first));
     const camp = await look(); await shot(pg, `woodcutters-camp-${w}x${h}.png`);
     await pg.evaluate(() => { ui.sel = { tile: '5,5' }; render(); }); await settle(pg); const market = await look();
     await pg.evaluate(() => { ui.sel = { tile: '7,7' }; render(); }); const farm = await look();
@@ -729,6 +735,8 @@ const watch = (page, errs) => { page.on('console', m => { if (m.type() === 'erro
     await pg[w < 800 ? 'tap' : 'click']('#inspector .feedfirst [data-id="camps"]'); await settle(pg);
     const flipped = await pg.evaluate(() => ({ who: state.meta.feedFirst, on: document.querySelector('#inspector .feedfirst .on').dataset.id, tip: [...document.querySelectorAll('#res .chip')].map(c => c.title).find(t => /^Food/.test(t)), toast: document.getElementById('toasts').textContent }));
     await shot(pg, `woodcutters-camps-first-${w}x${h}.png`);
+    { const up = await pg.evaluate(() => { const g = compute().base.gold, a = afterKindUpgrade('lumber').base.gold, e = document.querySelector((innerWidth < 800 ? '#buildbar' : '#inspector') + ' [data-act="upkind"] .eff'); return { falls: a < g - 1e-9, text: e ? e.innerText.replace(/\s+/g, ' ') : '' }; });
+      ok(!up.falls || /gold -[\d.]+/.test(up.text), `${w}x${h}: camps first, the camp upgrade says the gold it costs the trades ` + JSON.stringify(up)); }
     ok(flipped.who === 'camps' && flipped.on === 'camps' && /Woodcutters eat [\d.]+ of [\d.]+ spare food\/s \(\d+% fed\), then Trades [\d.]+ \(\d+% fed\)/.test(flipped.tip) && /first to the Woodcutters/.test(flipped.toast),
       `${w}x${h}: tapping Woodcutters feeds the camps first; the food chip names both, camps first ` + JSON.stringify(flipped));
     await pg.evaluate(() => { ui.sel = { tile: '5,5' }; render(); document.querySelector('#inspector .feedfirst [data-id="trades"]').click(); });
