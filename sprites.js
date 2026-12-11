@@ -106,6 +106,14 @@ const SPRITES = {
     <path d="M12.800 16.300l6 .400-5 3.400z" fill="#d2cec3" ${N}/><path d="M3 27.500l2-8 6.500-4.500 9 .500 7 5 1.500 7z" fill="none"/>
     <path d="M25 5.500l-10.500 12" stroke-width="4.400" fill="none"/><path d="M25 5.500l-10.500 12" stroke="#b07a3e" stroke-width="2" fill="none"/>
     <path d="M15 4.500q8-2.500 14.500 5.500l-2 1.500q-5.500-5.500-12-4.500z" fill="#a9b7c4"/>`,
+  // A plank shed with a round saw blade at its door (the blade's teeth are drawn from a list of angles, like the Mill's sails).
+  sawmill: `<rect x="3.500" y="13.500" width="15" height="14" fill="#c08a4e"/>
+    <path d="M7.500 13.500v14M11.500 13.500v14M15.500 13.500v14" stroke="#8a5a2b" stroke-width="1.100" fill="none"/><path d="M3.500 13.500h15v14h-15z" fill="none"/>
+    <path d="M1.500 14.500l5-7h10l5 7z" fill="#6b4423"/><path d="M6 11.200h10.500" stroke="#8a5a2b" stroke-width="1.200" fill="none"/>
+    <path d="M5.800 27.500v-6.500h4.600v6.500z" fill="#3a2a1c"/>
+    <path d="${Array.from({ length: 24 }, (_, i) => { const a = i * Math.PI / 12, r = i % 2 ? 6.4 : 8.6; return (i ? 'L' : 'M') + (21.5 + r * Math.sin(a)).toFixed(2) + ' ' + (20 - r * Math.cos(a)).toFixed(2); }).join('')}z" fill="#c9d3dc"/>
+    <circle cx="21.500" cy="20" r="4.200" fill="none" stroke="#8f9dab" stroke-width="1.100"/><circle cx="21.500" cy="20" r="1.800" fill="#55647a"/>
+    <path d="M17.200 16.800l2.600-1.500" stroke="#eef3f7" stroke-width="1.200" fill="none"/>`,
 
   market: `<rect x="5.500" y="13" width="2.200" height="14.500" fill="#8a5a2b"/><rect x="24.300" y="13" width="2.200" height="14.500" fill="#8a5a2b"/>
     <rect x="4" y="20.500" width="24" height="7" fill="#b07a3e"/><path d="M4 23.800h24" stroke="#8a5a2b" stroke-width="1.100" fill="none"/><path d="M4 20.500h24v7h-24z" fill="none"/>

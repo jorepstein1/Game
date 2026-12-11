@@ -274,7 +274,7 @@ test('version-1 saves migrate: tiles, decree by id, Crowns, terrain from the see
   const { state: s, notes } = sim.sanitizeSave(v1, 1000);
   assert.strictEqual(s.v, sim.SAVE_VERSION); assert.strictEqual(s.last, 900);
   assert.strictEqual(s.meta.decree, 'coffers', 'the decrees added since come first'); assert.ok(!s.meta.decreesDone.dynasty && s.meta.decreesDone.castle, 'index 19 of the old order (A New Dynasty) is where the old chain had got to');
-  { const at = sim.DECREES.findIndex(d => d.id === 'dynasty'); assert.deepStrictEqual(Object.keys(s.meta.decreesDone), plain(sim.DECREES.slice(0, at).map(d => d.id).filter(id => !sim.DECREES_NEW_IN_V3.includes(id))), 'every older decree before it counts as claimed'); }
+  { const at = sim.DECREES.findIndex(d => d.id === 'dynasty'); assert.deepStrictEqual(Object.keys(s.meta.decreesDone), plain(sim.DECREES.slice(0, at).map(d => d.id).filter(id => !sim.DECREES_NEW_IN_V3.includes(id) && !sim.DECREES_NEW_LATER.includes(id))), 'every older decree before it counts as claimed, none added since'); }
   assert.strictEqual(s.meta.crowns, 19); assert.strictEqual(s.meta.bonusCrowns, 0);
   assert.deepStrictEqual(plain(s.run.tiles), { '6,6': { kind: 'hall', id: 'hall', level: 4 }, '6,5': { kind: 'building', id: 'cottage' },
     '5,6': { kind: 'building', id: 'farm' }, '7,6': { kind: 'building', id: 'smith' } });
@@ -286,7 +286,7 @@ test('version-1 saves migrate: tiles, decree by id, Crowns, terrain from the see
   assert.strictEqual(s.run.gold, 3e6); assert.deepStrictEqual(plain(s.run.research), { axes: 1, tithes: 1 });
   assert.ok(notes.some(n => /predates the rebalance/.test(n)) && notes.some(n => /1 building in this save was not recognised/.test(n)), notes.join('|'));
   sim.setState(s); assert.strictEqual(sim.pendingCrowns(), sim.crownsFor(3e6, 19));
-  { const fin = sim.sanitizeSave({ seed: 1, res: {}, tiles: {}, quest: 24 }, 1000).state.meta; assert.strictEqual(fin.decree, 'coffers', 'a finished v1 chain is offered the decrees added since'); assert.strictEqual(Object.keys(fin.decreesDone).length, sim.DECREES.length - sim.DECREES_NEW_IN_V3.length); }
+  { const fin = sim.sanitizeSave({ seed: 1, res: {}, tiles: {}, quest: 24 }, 1000).state.meta; assert.strictEqual(fin.decree, 'coffers', 'a finished v1 chain is offered the decrees added since'); assert.strictEqual(Object.keys(fin.decreesDone).length, sim.DECREES.length - sim.DECREES_NEW_IN_V3.length - sim.DECREES_NEW_LATER.length); }
 });
 
 test('starvation is recoverable: villagers leave until the farms can feed the rest', sim => {
@@ -439,7 +439,8 @@ test('version-2 saves (one decree at a time) migrate: everything before the curr
   assert.deepStrictEqual(Object.keys(s.meta.decreesDone), plain(sim.DECREES.slice(0, sim.DECREES.findIndex(d => d.id === 'keep')).map(d => d.id).filter(id => id !== 'coffers')));
   sim.setState(s); assert.deepStrictEqual(plain(sim.openDecrees().map(d => d.id)).slice(0, 2), ['coffers', 'keep'], 'a decree added since is still to be had');
   raw.meta.decree = null; s = sim.sanitizeSave(raw, 1000).state;
-  assert.deepStrictEqual(plain(sim.DECREES.filter(d => !s.meta.decreesDone[d.id]).map(d => d.id)), plain(sim.DECREES_NEW_IN_V3), 'a finished chain keeps what it claimed and is offered the decrees added since');
+  assert.deepStrictEqual(plain(sim.DECREES.filter(d => !s.meta.decreesDone[d.id]).map(d => d.id)), plain(sim.DECREES.map(d => d.id).filter(id => sim.DECREES_NEW_IN_V3.includes(id) || sim.DECREES_NEW_LATER.includes(id))), 'a finished chain keeps what it claimed and is offered the decrees added since (Sawdust too)');
+  assert.ok(!s.meta.decreesDone.sawdust, 'the Sawdust decree, added after version 3, is still to be had');
   assert.strictEqual(s.meta.decree, 'coffers');
   raw.meta.decree = 'gone'; const out = sim.sanitizeSave(raw, 1000);
   assert.strictEqual(out.state.meta.decree, 'coffers'); assert.ok(out.notes.some(n => /no longer exists/.test(n)));
@@ -1094,6 +1095,86 @@ test('woodcutters: previews count the wood a Farm or Mill brings through the cam
   assert.ok(c0.campSupply < 1, 'the camps are short');
   for (const id of ['farm', 'mill']) { const a = sim.afterBuild(id); assert.ok(a.base.wood > c0.base.wood, 'a ' + id + ' adds wood through the camps'); assert.strictEqual(JSON.stringify(plain(run.tiles)), before); }
   const camp = sim.afterBuild('lumber'); assert.ok(camp.campWanted > c0.campWanted && camp.base.wood > c0.base.wood, 'a new camp wants food and makes wood');
+});
+
+// ── The Sawmill: every Lumber Camp beside it makes more wood (see data.js, SAWMILL_WATER) ──
+// A field with one camp at 3,3 and plenty of everything; `saw` the plot of the Sawmill, `water` plots turned to water.
+function sawField(sim, saw, water) {
+  trades(sim, [['3,3', 'lumber']]); const run = sim.state.run;
+  for (const [x, y] of water || []) run.terrain[x][y] = 'water';
+  if (saw) run.tiles[saw] = { kind: 'building', id: 'sawmill' };
+  return restaff(sim);
+}
+test('sawmill: a Lumber Camp beside it gets +50% × √(Sawmill level), 1.5 times that while the Sawmill touches water', sim => {
+  const per = sim.BUILDINGS.lumber.adj.building.sawmill; assert.strictEqual(per, 0.5); assert.strictEqual(sim.SAWMILL_WATER, 0.5);
+  let c = sawField(sim, null); assert.strictEqual(c.tiles['3,3'].adj, 0);
+  c = sawField(sim, '4,3'); near(c.tiles['3,3'].adj, per, 1e-12, 'dry');
+  assert.deepStrictEqual(plain(c.tiles['4,3'].out), {}, 'the Sawmill makes nothing itself'); assert.strictEqual(sim.adjBonus('sawmill', 4, 3), 0);
+  assert.ok(sim.boosts('lumber', 'sawmill') && !sim.boosts('farm', 'sawmill')); assert.strictEqual(sim.givesTo('sawmill', 4, 3), 1); assert.strictEqual(sim.givesTo('sawmill', 2, 3), 1); assert.strictEqual(sim.givesTo('sawmill', 9, 9), 0);
+  c = sawField(sim, '4,3', [[5, 3]]); near(c.tiles['3,3'].adj, per * (1 + sim.SAWMILL_WATER), 1e-12, 'by water: +75%'); assert.ok(sim.byWater(4, 3) && !sim.byWater(3, 3));
+  c = sawField(sim, '4,3', [[4, 4], [4, 2], [5, 3]]); near(c.tiles['3,3'].adj, per * (1 + sim.SAWMILL_WATER), 1e-12, 'any water: one bonus, not one per water tile');
+  c = sawField(sim, '4,3', [[3, 4]]); near(c.tiles['3,3'].adj, per, 1e-12, 'water beside the camp, not the Sawmill, gives nothing more');
+  for (const L of [2, 4, 9]) { sawField(sim, '4,3', [[5, 3]]); sim.state.run.levels.sawmill = L; c = restaff(sim);
+    near(c.tiles['3,3'].adj, per * Math.sqrt(L) * (1 + sim.SAWMILL_WATER), 1e-12, 'level ' + L + ': by the square root'); }
+  // Two Sawmills beside one camp add up; a camp at the far side of the map gets nothing.
+  sawField(sim, '4,3'); sim.state.run.tiles['3,4'] = { kind: 'building', id: 'sawmill' }; sim.state.run.tiles['9,9'] = { kind: 'building', id: 'lumber' }; c = restaff(sim);
+  near(c.tiles['3,3'].adj, 2 * per, 1e-12, 'two Sawmills'); assert.strictEqual(c.tiles['9,9'].adj, 0);
+  near(sim.adjFrom('lumber', 3, 3, 'sawmill'), 2 * per, 1e-12, 'the Sawmills\' share of the bonus'); assert.strictEqual(sim.adjFrom('lumber', 3, 3, 'farm'), 0);
+  // The wood follows: a camp makes (1 + adj) times its plain wood (taken before feeding, which the Sawmill's own workers' upkeep can change).
+  const unfed = c => c.tiles['3,3'].out.wood / (1 + sim.WOOD_FED * c.tiles['3,3'].supply);
+  const plainWood = unfed(sawField(sim, null)), dry = unfed(sawField(sim, '4,3')), wet = unfed(sawField(sim, '4,3', [[5, 3]]));
+  near(dry / plainWood, 1 + per, 1e-9, 'wood +50%'); near(wet / plainWood, 1 + per * 1.5, 1e-9, 'wood +75% by water');
+});
+
+test('sawmill: it raises a camp\'s wood, never its food need (fed or not, either setting)', sim => {
+  for (const who of ['trades', 'camps']) for (const food of [0, 1e15]) {
+    const keep = () => { sim.state.meta.feedFirst = who; sim.state.run.res.food = food; };
+    let c = sawField(sim, null); keep(); c = restaff(sim); if (food) c = manyFarms(sim, 8); const unfed = c => c.tiles['3,3'].out.wood / (1 + sim.WOOD_FED * c.tiles['3,3'].supply), need0 = c.tiles['3,3'].need, want0 = c.campWanted, wood0 = unfed(c);
+    sim.state.run.tiles['4,3'] = { kind: 'building', id: 'sawmill' }; for (const k of [[5, 3]]) sim.state.run.terrain[k[0]][k[1]] = 'water'; c = restaff(sim);
+    near(c.tiles['3,3'].need, need0, 1e-12, who + ' first, food ' + food + ': the same need'); near(c.campWanted, want0, 1e-12, 'the camps want the same');
+    near(unfed(c), wood0 * 1.75, 1e-9 * wood0, 'and make 75% more wood'); }
+  // Through the preview the player sees: a Sawmill beside a camp adds wood and asks no more food.
+  sawField(sim, null); const c0 = sim.compute({ staff: sim.calc.staff }), a = sim.afterBuild('sawmill', '4,3');
+  assert.ok(a.base.wood > c0.base.wood && a.campWanted === c0.campWanted, 'afterBuild: more wood, the same food wanted'); assert.strictEqual(sim.afterBuild('sawmill', '9,9').base.wood, c0.base.wood, 'beside no camp it adds nothing');
+});
+
+test('sawmill: opens at the Manor, costs gold and stone (never wood), the usual price rule, refund and upgrade', sim => {
+  const s = sim.newState(0); s.run = sim.newRun(12345); sim.setState(s); const run = sim.state.run; run.res = { gold: 1e9, food: 1e6, wood: 0, stone: 1e9, iron: 0 };
+  const plot = Object.keys(run.tiles).length && (() => { for (let x = 4; x <= 8; x++) for (let y = 4; y <= 8; y++) if (run.terrain[x][y] === 'plain' && !run.tiles[x + ',' + y]) return x + ',' + y; })();
+  assert.ok(!sim.build(plot, 'sawmill').ok, 'not at the Village Hall'); run.tiles[sim.HALL_KEY].level = 2;
+  assert.deepStrictEqual(plain(sim.buildCost('sawmill')), { gold: 2e4, stone: 8e3 }); assert.strictEqual(sim.BUILD_ORDER.indexOf('sawmill'), sim.BUILD_ORDER.indexOf('quarry') + 1, 'listed after the Quarry');
+  assert.deepStrictEqual(spend(sim, () => sim.build(plot, 'sawmill')), { gold: 2e4, stone: 8e3 }, 'built with no wood at all');
+  const free = field(sim); sim.state.run.res.wood = 0;
+  for (let n = 0; n < 4; n++) { assert.deepStrictEqual(plain(sim.buildCost('sawmill')), { gold: 2e4 * 3 ** n, stone: 8e3 * 3 ** n }, 'copy ' + (n + 1)); assert.ok(sim.build(free.shift(), 'sawmill').ok); }
+  assert.deepStrictEqual(plain(sim.kindUpgradeCost('sawmill')), { gold: 2e4 * 40 * 3, stone: 8e3 * 40 * 3 }, 'level 2: cost × W(4) × (u - 1)');
+  assert.ok(sim.upgradeKind('sawmill').ok); assert.strictEqual(sim.kindLevel('sawmill'), 2);
+  const k = Object.keys(sim.state.run.tiles).find(k => sim.state.run.tiles[k].id === 'sawmill'), last = plain(sim.buildCost('sawmill'));
+  const refund = plain(sim.demolishRefund(sim.state.run.tiles[k])); assert.deepStrictEqual(refund, { gold: Math.floor(2e4 * 27 * 4 * 0.75), stone: Math.floor(8e3 * 27 * 4 * 0.75) }, 'three quarters of the last copy at today\'s level');
+  assert.ok(!('wood' in refund) && !('wood' in last));
+  const back = spend(sim, () => sim.demolish(k)); assert.deepStrictEqual(back, { gold: -refund.gold, stone: -refund.stone });
+  assert.ok(sim.buildCost('sawmill').gold > refund.gold, 'building it again costs more than the refund');
+});
+
+test('sawmill: the Sawdust decree asks for one beside a Lumber Camp and pays stone', sim => {
+  const d = sim.decreeById('sawdust'); assert.ok(d && d.reward.stone > 0 && !d.reward.wood);
+  sawField(sim, null); assert.ok(!d.done()); sim.state.run.tiles['9,9'] = { kind: 'building', id: 'sawmill' }; assert.ok(!d.done(), 'not beside a camp');
+  sim.state.run.tiles['3,2'] = { kind: 'building', id: 'sawmill' }; assert.ok(d.done(), 'beside one');
+  assert.ok(sim.DECREES.findIndex(x => x.id === 'sawdust') > sim.DECREES.findIndex(x => x.id === 'manor'), 'it comes after the Manor that opens the Sawmill');
+});
+
+test('sawmill: old saves load unchanged; a town with Sawmills survives a save and a load', sim => {
+  town(sim, 3); const before = sim.serialize(), c0 = plain(sim.calc.base), raw = JSON.parse(before); delete raw.run.levels.sawmill; // a version-9 save from before the Sawmill
+  const out = sim.sanitizeSave(raw, 1000); assert.strictEqual(out.notes.length, 0, 'nothing to tell'); assert.strictEqual(out.state.v, 9, 'no new save version');
+  assert.strictEqual(out.state.run.levels.sawmill, 1); assert.strictEqual(JSON.stringify(out.state), before, 'the same state as before, to the byte');
+  sim.setState(out.state); assert.deepStrictEqual(plain(sim.calc.base), c0, 'the same rates');
+  for (const v of [4, 5, 7]) { const o = asOld(JSON.parse(before), v); delete o.run.levels.sawmill; const s = sim.sanitizeSave(o, 1000).state; assert.strictEqual(s.run.levels.sawmill, 1, 'version ' + v); }
+  // With Sawmills: round trip.
+  const free = town(sim, 3); sim.state.run.res = { gold: 1e9, food: 1e6, wood: 1e9, stone: 1e9, iron: 1e9 };
+  assert.ok(sim.build(free.shift(), 'sawmill').ok && sim.build(free.shift(), 'sawmill').ok && sim.upgradeKind('sawmill').ok);
+  const json = sim.serialize(), back = sim.sanitizeSave(JSON.parse(json), 1000); assert.strictEqual(JSON.stringify(back.state), json, 'round trip'); assert.strictEqual(back.notes.length, 0);
+  assert.strictEqual(back.state.run.levels.sawmill, 2); sim.setState(back.state); const w = sim.calc.base.wood; sim.setState(JSON.parse(json)); assert.strictEqual(sim.calc.base.wood, w);
+  // A damaged level is clamped like any other.
+  const bad = JSON.parse(json); bad.run.levels.sawmill = '<b>'; assert.strictEqual(sim.sanitizeSave(bad, 1000).state.run.levels.sawmill, 1);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
