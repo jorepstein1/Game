@@ -39,6 +39,10 @@ for (const seed of MAPS) jobs.push({ kind: 'campsfirst', seed, opts: { hours: 72
 // The Sawmill: the first reign again with no Sawmill to build (and no Sawdust decree), to measure the wood it adds against.
 const NO_SAWMILL = 'BUILDINGS.sawmill.hall = 99; DECREES.splice(DECREES.findIndex(d => d.id === "sawdust"), 1)';
 for (const seed of MAPS) jobs.push({ kind: 'nosaw', seed, opts: { hours: 72, checkins: 5, patch: { $tweak: NO_SAWMILL } } });
+// The reference bot waits for a plot touching two camps, so its first Sawmill comes after the Castle and its Keep and
+// Castle are the same towns with or without one. A player can build one from the Manor: this bot takes the first plot
+// that touches a camp, and is what the Keep and Castle wood is measured on.
+for (const seed of MAPS) jobs.push({ kind: 'eagersaw', seed, opts: { hours: 72, checkins: 5, sawFresh: 1 } });
 const KINDS = require('./harness').loadSim().BUILD_ORDER.length;
 
 runAll(jobs).then(out => {
@@ -157,7 +161,15 @@ runAll(jobs).then(out => {
       first.map(r => `${r.seed}: ${saws(r).map(s => s.camps + (s.water ? 'w' : '')).join(',') || 'none'}`).join('; ')));
     for (const hall of ['Keep', 'Castle', 'Palace']) { const t = first.map((r, i) => wood(r, hall) !== null && wood(none[i], hall) > 0 ? wood(r, hall) / wood(none[i], hall) : null);
       console.log(`     wood at the ${hall} against no Sawmill, median of six maps: ×${f2(median(t))} (${t.map(f2).join(', ')})`);
-      if (hall !== 'Keep') gap(`target: wood income at the ${hall} higher with the Sawmill than without (median of six maps)`, () => assert.ok(median(t) > 1.05, 'median ratio ×' + f2(median(t)) + ', maps ' + t.map(f2).join(', '))); } }
+      if (hall === 'Palace') gap(`target: wood income at the ${hall} higher with the Sawmill than without (median of six maps)`, () => assert.ok(median(t) > 1.05, 'median ratio ×' + f2(median(t)) + ', maps ' + t.map(f2).join(', '))); }
+    // An early Sawmill (the first plot touching a camp): what it adds at the Keep and the Castle, where the reference bot has none yet.
+    const eager = first.map(r => rows.find(x => x.kind === 'eagersaw' && x.seed === r.seed));
+    console.log('     an early Sawmill: map  first Sawmill (h); Sawmills at the Palace; wood/s at Keep / Castle / Palace; Keep / Castle / Palace (h)');
+    eager.forEach(r => { const f = r.firsts.find(x => x.what === 'sawmill');
+      console.log(`     ${String(r.seed).padStart(3)}  ${f ? f.t : '-'}; ${saws(r).map(s => s.camps + (s.water ? 'w' : '')).join(', ') || 'none'}; ${['Keep', 'Castle', 'Palace'].map(h => f1(wood(r, h))).join(' / ')}; ${hrs([r.keep, r.castle, r.palace]).replace(/, /g, ' / ')}`); });
+    for (const hall of ['Keep', 'Castle', 'Palace']) { const t = eager.map((r, i) => wood(r, hall) !== null && wood(none[i], hall) > 0 ? wood(r, hall) / wood(none[i], hall) : null);
+      console.log(`     an early Sawmill: wood at the ${hall} against no Sawmill, median of six maps: ×${f2(median(t))} (${t.map(f2).join(', ')})`);
+      if (hall === 'Castle') gap('target: with an early Sawmill, wood income at the Castle is higher than without one (median of six maps)', () => assert.ok(median(t) > 1.05, 'median ratio ×' + f2(median(t)) + ', maps ' + t.map(f2).join(', '))); } }
 
   // ── Later reigns: the halls past the Palace come about when 20 Crowns are on offer, so a reign that ends there raises them ──
   // A reign begun with 30 Crowns held opens the Royal Palace (level 6); one begun with 75 the Imperial Palace (level 7).
