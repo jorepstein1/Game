@@ -777,7 +777,7 @@ const TRADE_KINDS = Object.keys(TRADES);
 const FRONTIER_NOTE = 'Your borders can grow once more: the Frontier, a ring of new land around your map, is at the bottom of the Build tab.';
 const TRADER_NOTE = `Research above the Village Hall is now sold as charters by a travelling trader, who comes once you hold a Keep and then every ${TRADER_HOURS} hours with ${TRADER_OFFERS} to choose from. You buy one per visit, and visits wait for you. Everything you already know is kept.`;
 const EAT_RULE = 'The trades now eat. Markets, Blacksmiths and Guildhalls share the food your town does not eat, and slow down when there is too little, so Farms and Mills matter again. Taverns no longer make gold or boost Cottages: trades beside a Tavern need less food, so it may pay to move one.';
-const WOOD_RULE = `Lumber Camps now eat too. Fed from the food your town does not eat, a camp makes up to ${WOOD_FED === 1 ? 'twice its' : 1 + WOOD_FED + ' times its'} wood; unfed, it makes what it always did, and they always leave some of the spare food for the store. The trades still eat first: once you have both, tap a Lumber Camp or a trade to feed the Woodcutters first instead.`;
+const WOOD_RULE = `Lumber Camps now eat too. Fed from the food your town does not eat, a camp makes up to ${WOOD_FED === 1 ? 'twice its' : 1 + WOOD_FED + ' times its'} wood; unfed, it makes what it always did. The camps never take more than three quarters of the spare food. The trades still eat first: once you have both, tap a Lumber Camp or a trade to feed the Woodcutters first instead.`;
 const UNTOUCHED = ' Your food store is untouched.';
 const EAT_NOTE = EAT_RULE + UNTOUCHED;
 const WOOD_NOTE = WOOD_RULE + UNTOUCHED;

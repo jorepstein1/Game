@@ -92,7 +92,7 @@ function buildAdds(id) { const d = BUILDINGS[id], a = {}, L = kindLevel(id), st 
 function feedAddsHTML(id) {
   const d = BUILDINGS[id], st = d.work ? staffAfter(d.work * kindLevel(id)) : 1, before = compute({ staff: calc.staff }), after = afterBuild(id);
   const food = (after.foodMade - before.foodMade) * st, made = {}, who = [];
-  for (const r of ['gold', 'wood']) { const x = (after.base[r] - before.base[r]) * st; if (x > 1e-9) made[r] = x; }
+  for (const r of ['gold', 'wood']) { const x = (after.base[r] - before.base[r]) * st; if (x >= 0.05) made[r] = x; } // under 0.05 it would print as +0.0
   if (made.gold) who.push('trades'); if (made.wood) who.push('Woodcutters');
   const list = o => Object.keys(o).map(r => `<b>${fmtRate(o[r])}</b> ${RESOURCES[r].icon}`).join(' ');
   return food > 1e-9 ? `<span class="adds">adds ${list({ food })}${who.length ? `<span class="via">; the ${who.join(' and ')} make ${list(made)} from it</span>` : ''}</span>` : '';
@@ -125,7 +125,7 @@ function kindUpgradeText(id, fx) {
   else if (!d.linear) parts.push('output ×' + OUT_GROWTH);
   else for (const r in fx.adds) parts.push(fmtRate(fx.adds[r]) + ' ' + RESOURCES[r].icon);
   if ((TRADES[id] && !(id === 'guild' && guildsIdle())) || id === 'lumber') parts.push('food ×' + TRADE_NEED_GROWTH);
-  if (id === 'lumber' && fx.gold < -1e-9) parts.push('gold ' + fmtRate(fx.gold)); // camps first: hungrier camps leave the trades less
+  if (id === 'lumber' && fx.gold <= -0.05) parts.push('gold ' + fmtRate(fx.gold)); // camps first: hungrier camps leave the trades less
   if (fx.housing > 0) parts.push('+' + fmt(fx.housing) + ' housing');
   if (fx.jobs > 0) parts.push('needs ' + fmt(fx.jobs) + ' more ' + sprite('pop', 'villagers'));
   return parts.map((p, i) => `<span class="part">${p}${i < parts.length - 1 ? ' ·' : ''}</span>`).join(' '); // the line breaks after a "·", never inside a part
@@ -156,11 +156,11 @@ function tradeLine() {
 function campNote() {
   if (calc.campSupply >= 0.995) return '';
   if (calc.surplus > 0 && anyTrade() && state.meta.feedFirst !== 'camps' && calc.campUsed <= 1e-9) return 'The trades eat first and leave them nothing: more Farms or a Mill would feed them, or feed the Woodcutters first.';
-  return calc.surplus <= 0 ? 'No spare food: build Farms or a Mill.' : `They leave at least ${pctOf(1 - WOOD_SHARE)} of the spare food they reach for the store, so more Farms or a Mill would feed them${anyTrade() && state.meta.feedFirst !== 'camps' ? ' (the trades eat first)' : ''}.`;
+  return calc.surplus <= 0 ? 'No spare food: build Farms or a Mill.' : `Woodcutters take at most ${pctOf(WOOD_SHARE)} of the spare food that comes to them: more Farms or a Mill would feed them${anyTrade() && state.meta.feedFirst !== 'camps' ? ' (the trades eat first)' : ''}.`;
 }
 // The same in a few words that fit the phone strip: "Fed 15%: add Farms", or "Fed 0%: the trades eat first" when they leave nothing.
 function campWhy() {
-  const why = calc.campSupply >= 0.995 ? `fully fed, ×${1 + WOOD_FED} wood` : calc.surplus > 0 && anyTrade() && state.meta.feedFirst !== 'camps' && calc.campUsed <= 1e-9 ? 'the trades eat first' : 'add Farms';
+  const why = calc.campWanted <= 0 ? 'no workers' : calc.campSupply >= 0.995 ? `fully fed, ×${1 + WOOD_FED} wood` : calc.surplus > 0 && anyTrade() && state.meta.feedFirst !== 'camps' && calc.campUsed <= 1e-9 ? 'the trades eat first' : 'add Farms';
   return `Fed <b>${pctOf(calc.campSupply)}</b>: ${why}`;
 }
 // All the camps together, in plain words: "Woodcutters get 1.5 of the 9.6 food/s they want".
@@ -550,7 +550,8 @@ function openModal(html, opts) {
   dialog.yes = opts.yes || null; dialog.locked = !!opts.locked;
   $('modalbox').innerHTML = html; $('modal').hidden = false;
   const first = $('modalbox').querySelector('[data-focus]') || $('modalbox').querySelector('button, textarea');
-  if (first) first.focus();
+  if (first) first.focus({ preventScroll: true }); // a long note opens at its top, not scrolled to the button
+  $('modalbox').scrollTop = 0;
 }
 function closeModal() {
   if ($('modal').hidden) return;
